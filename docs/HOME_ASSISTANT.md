@@ -37,7 +37,8 @@ update only mapped cache entries, and publish only internal device IDs to the lo
 ## Isolated local protocol lab
 
 `deploy/home-assistant-lab/` is an opt-in, synthetic-only compatibility lab. Its pinned Home
-Assistant container binds only `127.0.0.1:8123`; it is not started by the normal compose stack or
+Assistant 2026.7.4 multi-architecture container binds only `127.0.0.1:8123`; it is not started by
+the normal compose stack or
 by tests. The configuration contains virtual template light, cover, temperature, and occupancy
 entities only—never real device discovery, household data, or credentials.
 

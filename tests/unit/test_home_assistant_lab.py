@@ -22,7 +22,7 @@ def load_verifier_module():
 
 def test_lab_compose_is_pinned_and_loopback_only() -> None:
     compose = (LAB / "compose.yaml").read_text(encoding="utf-8")
-    assert "image: ghcr.io/home-assistant/home-assistant:2025.1.4" in compose
+    assert "image: ghcr.io/home-assistant/home-assistant:2026.7.4" in compose
     assert '"127.0.0.1:8123:8123"' in compose
     assert "0.0.0.0" not in compose  # noqa: S104 - checking safe compose configuration
     assert "network_mode: host" not in compose
