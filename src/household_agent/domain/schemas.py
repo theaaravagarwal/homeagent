@@ -347,6 +347,7 @@ class ModelEndpoint(StrictModel):
 class ModelRoutingDecision(StrictModel):
     model_required: bool
     eligible_endpoint_ids: list[UUID] = Field(default_factory=list)
+    selected_endpoint_id: UUID | None = None
     redactions: int = 0
     fail_closed: bool = True
     reason: str

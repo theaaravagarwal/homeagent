@@ -162,4 +162,5 @@ uv build
 
 The mandatory suite has no internet, hardware, Home Assistant, Ollama, or cloud dependency. See
 [local demo](docs/LOCAL_DEMO.md), [architecture](docs/ARCHITECTURE.md),
-[threat model](docs/THREAT_MODEL.md), and [verified progress](docs/PROGRESS.md).
+[threat model](docs/THREAT_MODEL.md), [local model evaluation](docs/MODEL_EVALUATION.md), and
+[verified progress](docs/PROGRESS.md).

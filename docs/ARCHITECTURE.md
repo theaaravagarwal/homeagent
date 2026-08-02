@@ -55,6 +55,16 @@ tool sets. Email retrieval never equips the model with home-security tools. Cust
 tools can be invoked through the typed API after review and grants; automatic model discovery of
 arbitrary skills is deliberately not enabled.
 
+Before model fallback, the orchestrator builds at most 100 grounded references. Personal
+specialists receive only the requesting user's identity reference. Home specialists receive only
+rooms/devices visible to that actor, without live state; sensitive devices are excluded for
+non-adults. Names remain explicitly `untrusted_metadata`, are injection-annotated, and cannot grant
+authority. Output arguments are still resolved and authorized from the database after the model.
+
+Privacy routing examines at most 100 configured endpoints, validates declared location capability,
+requires explicit LAN/cloud opt-in, sorts loopback before LAN before external, and returns at most
+eight eligible IDs plus one deterministic selection. There is no automatic cloud fallback.
+
 ## Home automation
 
 `HomeAutomationGateway` has simulated and Home Assistant REST implementations. The simulator is

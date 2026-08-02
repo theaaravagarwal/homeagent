@@ -8,7 +8,7 @@ import respx
 from household_agent.errors import ErrorCode, HouseholdError, NotFoundError
 from household_agent.integrations.home_assistant.rest import HomeAssistantRestGateway
 from household_agent.integrations.home_assistant.websocket import HomeAssistantWebSocketAdapter
-from household_agent.models.gateway import ModelRequest, OllamaProvider
+from household_agent.models.gateway import GroundedResource, ModelRequest, OllamaProvider
 
 
 @respx.mock
@@ -32,7 +32,13 @@ async def test_ollama_list_health_and_structured_chat() -> None:
     assert await provider.list_models() == ["qwen-test"]
     assert (await provider.health())["status"] == "ready"
     response = await provider.complete(
-        ModelRequest(trusted_instruction="trusted", user_text="hello")
+        ModelRequest(
+            trusted_instruction="trusted",
+            user_text="hello",
+            grounded_resources=[
+                GroundedResource(resource_type="room", id="room-1", label="Example Room")
+            ],
+        )
     )
     assert response.message == "local answer"
     request_body = json.loads(respx.calls.last.request.content)
@@ -40,6 +46,8 @@ async def test_ollama_list_health_and_structured_chat() -> None:
     assert request_body["options"]["num_predict"] == 512
     assert request_body["think"] is False
     assert request_body["keep_alive"] == "10m"
+    envelope = json.loads(request_body["messages"][1]["content"])
+    assert envelope["grounding_data"][0]["trust"] == "untrusted_metadata"
 
 
 @respx.mock

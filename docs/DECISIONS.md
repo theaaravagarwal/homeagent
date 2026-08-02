@@ -44,6 +44,12 @@ architecture; they are not claims that deferred physical/provider integrations h
 14. **WebSocket URLs never carry credentials.** Non-browser clients use the Authorization header;
     browsers use a bounded first authentication frame. This avoids routine URL/access-log leakage,
     while TLS and future proactive revocation notification remain deployment work.
+15. **Resource grounding is reference data, not authority.** Actor-visible opaque IDs/slugs reduce
+    hallucination, while names are untrusted and injection-annotated. The policy pipeline resolves
+    and reauthorizes every proposed argument after inference.
+16. **Model choice is measured with proposal-only regression cases.** On this computer Qwen3 8B
+    passed 6/6 warm cases and outperformed the installed 3B/2B models on unknown-resource and
+    injection behavior. The harness stores digests and executes no tool; it is not a security proof.
 
 Primary references:
 

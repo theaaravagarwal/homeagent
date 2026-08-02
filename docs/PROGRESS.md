@@ -28,6 +28,8 @@ typed tool invocation, local simulations, and Scenarios A–H. It contains no pr
   legacy credentials, self/root session administration, and once-only non-cacheable issuance.
 - WebSocket header/first-frame authentication with URL-token rejection, bounded chunked request
   bodies, bounded rate-limit identity memory, and policy-routed direct home API/CLI reads.
+- Actor-visible, injection-annotated resource grounding; bounded deterministic model routing; and a
+  proposal-only Ollama evaluation harness that validates calls without executing tools.
 
 ## Partial baselines (honestly not production-complete)
 
@@ -51,13 +53,12 @@ flows; public deployment; multi-home/high availability.
 ## Exact verification results (2026-08-02, current worktree)
 
 - Python: 3.12.13 on WSL2 x86_64.
-- `uv run ruff format --check .`: pass (109 files already formatted).
+- `uv run ruff format --check .`: pass (113 files already formatted).
 - `uv run ruff check .`: pass (`All checks passed!`).
-- `uv run mypy src`: pass (`Success: no issues found in 70 source files`).
-- `uv run pytest -q`: 145 passed in 12.91 seconds before the last identity edge-case tests;
-  the subsequent coverage run executed the final 148-test suite successfully.
-- `uv run pytest --cov=src/household_agent --cov-report=term-missing`: 148 passed in
-  22.03 seconds; 88.10% overall branch-aware coverage; configured 85% gate passed. One upstream
+- `uv run mypy src`: pass (`Success: no issues found in 71 source files`).
+- `uv run pytest -q`: 154 passed in 14.36 seconds.
+- `uv run pytest --cov=src/household_agent --cov-report=term-missing`: 154 passed in
+  23.17 seconds; 88.28% overall branch-aware coverage; configured 85% gate passed. One upstream
   FastAPI/Starlette TestClient deprecation warning was emitted by the installed dependency set.
 - Critical coverage from the JSON report: policy engine 98%; privacy router 100%; confirmation
   service 100%; persistent policy service 100%; closed tool registry 100%; audit service 96%;
@@ -68,6 +69,10 @@ flows; public deployment; multi-home/high availability.
 - Fresh-database `alembic upgrade head`, `alembic current`, and `alembic check`: pass;
   `0002_identity_sessions (head)` and `No new upgrade operations detected`. A legacy-token fixture
   verified migration from `0001_initial` into real session/device bindings.
+- Live proposal-only Ollama comparison executed 24 calls and zero tools. Warm `qwen3:8b` passed
+  6/6 in 6.92 seconds total (0.80–1.53 seconds/case); its separate cold first case took 46.68
+  seconds. `gemma4:12b` passed 5/6 due only to a 70.09-second cold-start latency failure;
+  `llama3.2:3b` passed 3/6 and `gemma:2b` passed 1/6. See `docs/MODEL_EVALUATION.md`.
 - `uv build`: wheel and source distribution built successfully.
 - Fresh-wheel verification: the newly built wheel installed into an isolated Python 3.12
   environment; its packaged migration seeded a fresh database and `doctor` reported database,

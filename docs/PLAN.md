@@ -71,8 +71,8 @@ or microphone arrives. Current checklist:
 - [x] Harden session/token issuance, expiry, revocation, trusted-device binding, API authorization,
   WebSocket credential transport, request sizing, and bounded rate-limit memory. Document the
   intentional single-process/quiet-WebSocket limitations.
-- [ ] Add repeatable Ollama model evaluation, resource grounding, and bounded routing using the
-  already-downloaded local models without making tests depend on Ollama.
+- [x] Add repeatable proposal-only Ollama evaluation, actor-visible untrusted resource grounding,
+  and bounded loopback/LAN/external routing without making tests depend on Ollama.
 - [ ] Complete Home Assistant REST/event behavior against a stateful protocol fake, including
   reconnect/resubscribe and entity-registry reconciliation.
 - [ ] Add bounded WAV-to-voice-turn contracts, deterministic offline provider fakes, and safe

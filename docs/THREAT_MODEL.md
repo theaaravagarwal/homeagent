@@ -20,6 +20,9 @@ history; and the master encryption key.
 - **Model confusion / indirect prompt injection:** untrusted data is structurally separated,
   specialists receive minimum tool sets, and every proposal is independently validated and
   authorized. Email cannot acquire home tools.
+- **Grounding-data injection or hallucinated resources:** only actor-visible opaque references are
+  supplied; labels are untrusted/injection-annotated, and live sensitive state is omitted. The
+  database resolver rejects absent references and policy reauthorizes existing ones.
 - **Confused deputy / cross-user access:** execution uses the original requester's actor and opaque
   owner IDs. Superuser cannot read another member's private data; root crossing is explicit/audited.
 - **Voice spoofing or false match:** speaker output is medium-assurance identity evidence. Unknown

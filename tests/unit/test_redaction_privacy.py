@@ -96,3 +96,43 @@ def test_privacy_router_skips_disabled_and_wrong_location_endpoints() -> None:
     decision = router.route(PrivacyClass.LOCAL_ONLY, [disabled, lan], model_required=True)
     assert decision.fail_closed and not decision.eligible_endpoint_ids
     assert PrivacyRouter._location("http://not-an-ip.invalid") == "external"
+
+
+def test_privacy_router_prefers_loopback_and_bounds_candidates() -> None:
+    router = PrivacyRouter()
+    loopbacks = [
+        ModelEndpoint(
+            id=uuid4(),
+            name=f"local-{index:02d}",
+            provider="test",
+            base_url=f"http://127.0.0.1:{12000 + index}",
+            model_name="test",
+            privacy_capability=PrivacyClass.LOCAL_ONLY,
+            enabled=True,
+        )
+        for index in range(10)
+    ]
+    lan = endpoint("http://10.0.0.5:8000", PrivacyClass.LOCAL_NETWORK_ALLOWED)
+    decision = router.route(
+        PrivacyClass.LOCAL_NETWORK_ALLOWED,
+        [lan, *reversed(loopbacks)],
+        model_required=True,
+        allow_lan=True,
+    )
+    assert len(decision.eligible_endpoint_ids) == router.MAX_ELIGIBLE_ENDPOINTS
+    assert decision.selected_endpoint_id == loopbacks[0].id
+    assert lan.id not in decision.eligible_endpoint_ids
+
+
+def test_privacy_router_rejects_endpoint_with_insufficient_external_capability() -> None:
+    router = PrivacyRouter()
+    incorrectly_declared = endpoint(
+        "https://models.example.com", PrivacyClass.LOCAL_NETWORK_ALLOWED
+    )
+    decision = router.route(
+        PrivacyClass.EXTERNAL_ALLOWED,
+        [incorrectly_declared],
+        model_required=True,
+        cloud_enabled=True,
+    )
+    assert decision.fail_closed and decision.selected_endpoint_id is None

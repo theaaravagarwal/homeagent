@@ -6,7 +6,7 @@ import pytest
 from household_agent.domain.enums import ActionStatus, AuditEventType, MemoryScope
 from household_agent.domain.schemas import AgentRequest, ToolInvocation
 from household_agent.errors import ErrorCode, HouseholdError
-from household_agent.models.gateway import FakeModelProvider, ModelResponse
+from household_agent.models.gateway import FakeModelProvider, ModelRequest, ModelResponse
 from household_agent.persistence.database import ChoreRow, MemoryRow
 from household_agent.simulation.seed import DEMO_USERS, demo_id
 from tests.conftest import SeededBackend
@@ -254,3 +254,36 @@ async def test_model_multiple_calls_are_rejected(backend: SeededBackend) -> None
             AgentRequest(text="analyze an order history in depth"), aarav
         )
     assert error.value.code is ErrorCode.VALIDATION
+
+
+async def test_model_receives_bounded_actor_visible_resource_grounding(
+    backend: SeededBackend,
+) -> None:
+    class CapturingModel(FakeModelProvider):
+        request: ModelRequest | None = None
+
+        async def complete(self, request: ModelRequest) -> ModelResponse:
+            self.request = request
+            return ModelResponse(message="Please specify the intended change.")
+
+    model = CapturingModel()
+    backend.container.orchestrator.model = model
+    aarav = await backend.container.identity.demo_actor("aarav")
+    response = await backend.container.orchestrator.handle(
+        AgentRequest(text="Help me reason about a device configuration I have not described."),
+        aarav,
+    )
+    assert response.status is ActionStatus.NO_ACTION
+    assert model.request is not None
+    assert model.request.grounded_resources
+    room_slugs = {
+        item.slug for item in model.request.grounded_resources if item.resource_type == "room"
+    }
+    assert "aarav_bedroom" in room_slugs and "living_room" in room_slugs
+    assert "primary_bedroom" not in room_slugs and "office" not in room_slugs
+    assert not any(
+        item.attributes.get("kind") in {"lock", "garage", "security"}
+        for item in model.request.grounded_resources
+    )
+    assert all(item.trust == "untrusted_metadata" for item in model.request.grounded_resources)
+    assert {tool["name"].split(".", 1)[0] for tool in model.request.allowed_tools} == {"home"}
