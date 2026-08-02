@@ -13,12 +13,13 @@ from uuid import UUID, uuid4
 import structlog
 from fastapi import Depends, FastAPI, Header, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from household_agent import __version__
+from household_agent.api.passkey_diagnostic import passkey_diagnostic_html
 from household_agent.api.schemas import (
     CustomHttpInstall,
     GrantCreate,
@@ -26,6 +27,10 @@ from household_agent.api.schemas import (
     OAuthCompleteBody,
     OAuthRefreshBody,
     OAuthStartBody,
+    PasskeyConfirmationFinishBody,
+    PasskeyConfirmationStartBody,
+    PasskeyRegistrationFinishBody,
+    PasskeyRegistrationStartBody,
     SafetyRuleCreate,
     SetupBody,
     TokenIssueBody,
@@ -314,6 +319,18 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
     async def version() -> dict[str, str]:
         return {"version": __version__}
 
+    @app.get(
+        "/diagnostics/passkeys",
+        response_class=HTMLResponse,
+        include_in_schema=False,
+    )
+    async def passkey_diagnostic() -> HTMLResponse:
+        if not configured.demo_mode or not configured.passkeys_enabled:
+            raise HouseholdError(
+                ErrorCode.NOT_FOUND, "diagnostic page is unavailable", status_code=404
+            )
+        return HTMLResponse(passkey_diagnostic_html(), headers={"cache-control": "no-store"})
+
     @app.post("/api/v1/setup", status_code=201, tags=["household"])
     async def initial_setup(payload: SetupBody, response: Response) -> dict[str, Any]:
         household_id, root_id, token = await services.setup.create(
@@ -526,6 +543,43 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
         await services.identity.revoke_session(actor, session_id)
         await audit_configuration(actor, "session_revoked", str(session_id))
 
+    @app.get("/api/v1/auth/passkeys", tags=["identity"])
+    async def passkeys(actor: Actor) -> list[dict[str, Any]]:
+        require_feature(configured.passkeys_enabled, "passkeys")
+        return await services.passkeys.list_credentials(actor)
+
+    @app.post("/api/v1/auth/passkeys/registration/options", tags=["identity"])
+    async def passkey_registration_options(
+        body: PasskeyRegistrationStartBody, response: Response, actor: Actor
+    ) -> dict[str, Any]:
+        require_feature(configured.passkeys_enabled, "passkeys")
+        result = await services.passkeys.start_registration(
+            actor, origin=body.origin, label=body.label
+        )
+        response.headers["cache-control"] = "no-store"
+        return result
+
+    @app.post("/api/v1/auth/passkeys/registration/verify", status_code=201, tags=["identity"])
+    async def passkey_registration_verify(
+        body: PasskeyRegistrationFinishBody, response: Response, actor: Actor
+    ) -> dict[str, Any]:
+        require_feature(configured.passkeys_enabled, "passkeys")
+        result = await services.passkeys.finish_registration(
+            actor,
+            ceremony_id=body.ceremony_id,
+            label=body.label,
+            credential=body.credential,
+        )
+        await audit_configuration(actor, "passkey_registered", result["id"])
+        response.headers["cache-control"] = "no-store"
+        return result
+
+    @app.delete("/api/v1/auth/passkeys/{passkey_id}", status_code=204, tags=["identity"])
+    async def revoke_passkey(passkey_id: UUID, actor: Actor) -> None:
+        require_feature(configured.passkeys_enabled, "passkeys")
+        await services.passkeys.revoke(actor, passkey_id)
+        await audit_configuration(actor, "passkey_revoked", str(passkey_id))
+
     @app.get("/api/v1/confirmations", tags=["confirmations"])
     async def confirmations(actor: Actor) -> list[dict[str, Any]]:
         values = await services.confirmations.get_pending(actor.household_id)
@@ -555,6 +609,51 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
     )
     async def reject(confirmation_id: UUID, body: ConfirmationDecisionBody, actor: Actor) -> None:
         await services.orchestrator.reject_confirmation(confirmation_id, actor, body.action_hash)
+
+    @app.post(
+        "/api/v1/confirmations/{confirmation_id}/passkey/options",
+        tags=["confirmations"],
+    )
+    async def passkey_confirmation_options(
+        confirmation_id: UUID,
+        body: PasskeyConfirmationStartBody,
+        response: Response,
+        actor: Actor,
+    ) -> dict[str, Any]:
+        require_feature(configured.passkeys_enabled, "passkeys")
+        result = await services.passkeys.start_confirmation(
+            actor,
+            confirmation_id,
+            action_hash=body.action_hash,
+            origin=body.origin,
+        )
+        response.headers["cache-control"] = "no-store"
+        return result
+
+    @app.post(
+        "/api/v1/confirmations/{confirmation_id}/passkey/verify",
+        response_model=AgentResponse,
+        tags=["confirmations"],
+    )
+    async def passkey_confirmation_verify(
+        confirmation_id: UUID,
+        body: PasskeyConfirmationFinishBody,
+        response: Response,
+        actor: Actor,
+    ) -> AgentResponse:
+        require_feature(configured.passkeys_enabled, "passkeys")
+        elevated = await services.passkeys.finish_confirmation(
+            actor,
+            confirmation_id,
+            ceremony_id=body.ceremony_id,
+            action_hash=body.action_hash,
+            credential=body.credential,
+        )
+        result = await services.orchestrator.approve_and_execute(
+            confirmation_id, elevated, body.action_hash
+        )
+        response.headers["cache-control"] = "no-store"
+        return result
 
     @app.get("/api/v1/audit", tags=["audit"])
     async def audit(actor: Actor, limit: int = 100) -> list[dict[str, Any]]:

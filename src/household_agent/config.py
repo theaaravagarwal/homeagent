@@ -64,6 +64,15 @@ class Settings(BaseSettings):
     mcp_execution_enabled: bool = False
     voice_profiles_enabled: bool = True
     revoked_credential_retention_days: int = Field(default=30, ge=1, le=3650)
+    passkeys_enabled: bool = True
+    webauthn_rp_id: str = Field(default="localhost", min_length=1, max_length=253)
+    webauthn_rp_name: str = Field(default="Household Agent", min_length=1, max_length=100)
+    webauthn_allowed_origins: list[str] = Field(
+        default_factory=lambda: ["http://localhost:8787"],
+        min_length=1,
+        max_length=10,
+    )
+    passkey_challenge_ttl_seconds: int = Field(default=300, ge=60, le=900)
 
     @model_validator(mode="after")
     def local_bind_by_default(self) -> "Settings":
@@ -101,6 +110,12 @@ class Settings(BaseSettings):
                 raise ValueError("LAN Ollama endpoints require allow_lan_models=true")
             if not loopback and not private_lan:
                 raise ValueError("Ollama must be a loopback or explicitly enabled LAN endpoint")
+        if any(
+            (urlparse(origin).hostname or "") != self.webauthn_rp_id
+            and not (urlparse(origin).hostname or "").endswith(f".{self.webauthn_rp_id}")
+            for origin in self.webauthn_allowed_origins
+        ):
+            raise ValueError("WebAuthn RP ID must equal or suffix every allowed origin host")
         return self
 
     @field_validator("ollama_url")
@@ -119,10 +134,40 @@ class Settings(BaseSettings):
             raise ValueError("Home Assistant URL must be HTTP(S)")
         return value.rstrip("/")
 
+    @field_validator("webauthn_allowed_origins")
+    @classmethod
+    def validate_webauthn_origins(cls, values: list[str]) -> list[str]:
+        normalized: list[str] = []
+        for value in values:
+            parsed = urlparse(value)
+            if (
+                not parsed.hostname
+                or parsed.path not in {"", "/"}
+                or parsed.query
+                or parsed.fragment
+            ):
+                raise ValueError("WebAuthn origins must contain only scheme and authority")
+            loopback = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+            if parsed.scheme != "https" and not (parsed.scheme == "http" and loopback):
+                raise ValueError("WebAuthn origins require HTTPS except on loopback")
+            normalized.append(value.rstrip("/"))
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("WebAuthn origins must be unique")
+        return normalized
+
     @field_validator("home_assistant_mapping_file", mode="before")
     @classmethod
     def empty_mapping_path_is_none(cls, value: object) -> object:
         return None if value == "" else value
+
+    @field_validator("google_calendar_client_id")
+    @classmethod
+    def validate_google_client_id(cls, value: str | None) -> str | None:
+        if value is None or value == "":
+            return None
+        if len(value) > 500:
+            raise ValueError("Google Calendar client ID is too long")
+        return value
 
 
 @lru_cache

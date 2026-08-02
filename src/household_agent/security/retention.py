@@ -13,6 +13,7 @@ from household_agent.persistence.database import (
     Database,
     MemoryRow,
     OAuthStateRow,
+    PasskeyChallengeRow,
     SessionRow,
 )
 
@@ -26,6 +27,7 @@ class RetentionResult(BaseModel):
     tokens_revoked: int = 0
     sessions_revoked: int = 0
     confirmations_expired: int = 0
+    passkey_challenges_deleted: int = 0
     audit_events_deleted: int = 0
 
 
@@ -55,6 +57,17 @@ class RetentionService:
                 if state_row.consumed or self._aware(state_row.expires_at) <= current:
                     await session.delete(state_row)
                     output.oauth_states_deleted += 1
+
+            passkey_challenges = list(
+                (await session.execute(select(PasskeyChallengeRow))).scalars().all()
+            )
+            for challenge_row in passkey_challenges:
+                if (
+                    challenge_row.consumed_at is not None
+                    or self._aware(challenge_row.expires_at) <= current
+                ):
+                    await session.delete(challenge_row)
+                    output.passkey_challenges_deleted += 1
 
             credentials = list((await session.execute(select(CredentialRow))).scalars().all())
             for credential_row in credentials:

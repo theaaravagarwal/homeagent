@@ -49,6 +49,28 @@ class TokenIssueBody(ApiModel):
         return values
 
 
+class PasskeyRegistrationStartBody(ApiModel):
+    origin: str = Field(min_length=1, max_length=500)
+    label: str = Field(min_length=1, max_length=100)
+
+
+class PasskeyRegistrationFinishBody(ApiModel):
+    ceremony_id: UUID
+    label: str = Field(min_length=1, max_length=100)
+    credential: dict[str, Any]
+
+
+class PasskeyConfirmationStartBody(ApiModel):
+    action_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    origin: str = Field(min_length=1, max_length=500)
+
+
+class PasskeyConfirmationFinishBody(ApiModel):
+    ceremony_id: UUID
+    action_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    credential: dict[str, Any]
+
+
 class UserUpdate(ApiModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=100)
     role: UserRole | None = None

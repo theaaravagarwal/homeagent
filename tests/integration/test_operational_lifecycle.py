@@ -168,6 +168,7 @@ async def test_retention_expires_ephemeral_state_without_pruning_audit(
         "tokens_revoked": 1,
         "sessions_revoked": 1,
         "confirmations_expired": 1,
+        "passkey_challenges_deleted": 0,
         "audit_events_deleted": 0,
     }
     assert len(await backend.container.audit.list(DEMO_HOUSEHOLD_ID, limit=1000)) == audit_before

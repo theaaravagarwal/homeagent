@@ -45,6 +45,7 @@ from household_agent.policy.confirmation import ConfirmationService
 from household_agent.policy.privacy import PrivacyRouter
 from household_agent.policy.service import AuthorizationService
 from household_agent.security.consent import ConsentService
+from household_agent.security.passkeys import PasskeyService
 from household_agent.security.redaction import Redactor
 from household_agent.security.retention import RetentionService
 from household_agent.security.rotation import KeyRotationService
@@ -100,6 +101,13 @@ class Container:
         self.privacy = PrivacyRouter()
         self.confirmations = ConfirmationService(
             self.database, ttl_seconds=settings.confirmation_ttl_seconds
+        )
+        self.passkeys = PasskeyService(
+            self.database,
+            rp_id=settings.webauthn_rp_id,
+            rp_name=settings.webauthn_rp_name,
+            allowed_origins=settings.webauthn_allowed_origins,
+            challenge_ttl_seconds=settings.passkey_challenge_ttl_seconds,
         )
         self.home: HomeAutomationGateway
         self.home_mappings: list[HomeAssistantEntityMapping] = []
