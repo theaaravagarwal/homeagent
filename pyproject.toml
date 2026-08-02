@@ -24,6 +24,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+home-assistant = [
+  "websockets>=15,<17",
+]
 voice = [
   "numpy>=2,<3",
   "soundfile>=0.13,<1",

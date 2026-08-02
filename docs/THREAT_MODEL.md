@@ -32,6 +32,10 @@ history; and the master encryption key.
   There is no hardware-backed proof or passkey ceremony in this development pass.
 - **Credential leakage through WebSocket URLs:** query tokens are rejected. Clients authenticate by
   header or bounded first frame. TLS is still mandatory for any non-loopback deployment.
+- **Home Assistant over-authority:** discovery cannot automatically register controllable devices.
+  Reviewed mappings bind fixed internal IDs, room ownership, sensitivity, and entity IDs; locks and
+  alarm panels cannot be downgraded from sensitive. Raw event attributes are not forwarded on the
+  local event bus.
 - **Confirmation mutation/replay:** canonical payload hashes, expiry, exact approver roles, one-use
   status, and deterministic draft/event checks reject modification and replay.
 - **Idempotency substitution:** simulator idempotency keys are bound to the exact household,

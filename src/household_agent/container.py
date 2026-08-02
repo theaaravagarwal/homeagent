@@ -1,23 +1,35 @@
 """Application dependency container."""
 
+import asyncio
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from household_agent.audit.service import AuditService
 from household_agent.config import Settings
-from household_agent.domain.enums import PrivacyClass
+from household_agent.domain.enums import AuditEventType, PrivacyClass
 from household_agent.domain.schemas import ModelEndpoint
 from household_agent.hardware.onboarding import FakeSatelliteRegistry, SimulatedHardwareProvider
 from household_agent.identity.service import IdentityService
 from household_agent.identity.setup import HouseholdSetupService
 from household_agent.integrations.extensions.manager import ExtensionManager
+from household_agent.integrations.home_assistant.catalog import HomeAssistantCatalogSynchronizer
 from household_agent.integrations.home_assistant.gateway import HomeAutomationGateway
-from household_agent.integrations.home_assistant.rest import HomeAssistantRestGateway
+from household_agent.integrations.home_assistant.rest import (
+    HomeAssistantEntityMapping,
+    HomeAssistantRestGateway,
+    load_entity_mappings,
+)
+from household_agent.integrations.home_assistant.websocket import (
+    HomeAssistantEventSubscriber,
+    HomeAssistantStateEvent,
+    StateEventHandler,
+    websockets_connector,
+)
 from household_agent.integrations.oauth.service import OAuthService
 from household_agent.integrations.personal import PersonalIntegrationService
 from household_agent.logging import configure_logging
 from household_agent.models.gateway import FakeModelProvider, ModelProvider, OllamaProvider
-from household_agent.orchestration.events import EventBus
+from household_agent.orchestration.events import DomainEvent, EventBus
 from household_agent.orchestration.orchestrator import Orchestrator
 from household_agent.orchestration.parser import DeterministicParser
 from household_agent.persistence.backup import SQLiteBackupService
@@ -65,14 +77,32 @@ class Container:
             self.database, ttl_seconds=settings.confirmation_ttl_seconds
         )
         self.home: HomeAutomationGateway
+        self.home_mappings: list[HomeAssistantEntityMapping] = []
+        self.home_catalog: HomeAssistantCatalogSynchronizer | None = None
+        self.home_events: HomeAssistantEventSubscriber | None = None
+        self._home_event_stop = asyncio.Event()
+        self._home_event_task: asyncio.Task[None] | None = None
         if settings.home_gateway == "home_assistant":
             # Settings validation guarantees these values for this explicit profile.
             assert settings.home_assistant_url is not None
             assert settings.home_assistant_token is not None
+            self.home_mappings = (
+                load_entity_mappings(settings.home_assistant_mapping_file)
+                if settings.home_assistant_mapping_file
+                else []
+            )
             self.home = HomeAssistantRestGateway(
                 settings.home_assistant_url,
                 settings.home_assistant_token,
+                mappings=self.home_mappings,
             )
+            self.home_catalog = HomeAssistantCatalogSynchronizer(self.database, self.home_mappings)
+            if settings.home_assistant_events_enabled:
+                self.home_events = HomeAssistantEventSubscriber(
+                    settings.home_assistant_url,
+                    settings.home_assistant_token,
+                    connector=websockets_connector,
+                )
         else:
             self.home = SimulatedHomeGateway(self.database, self.events)
         self.personal = PersonalIntegrationService(self.database)
@@ -115,12 +145,61 @@ class Container:
 
     async def initialize(self) -> None:
         await self.database.ensure_schema(auto_migrate=self.settings.database_auto_migrate)
+        if self.home_catalog is not None:
+            sync = await self.home_catalog.synchronize_configured_household()
+            if sync.household_id is not None and (
+                sync.rooms_created
+                or sync.rooms_updated
+                or sync.devices_created
+                or sync.devices_updated
+            ):
+                await self.audit.append(
+                    sync.household_id,
+                    AuditEventType.CONFIG_CHANGED,
+                    detail={"home_assistant_catalog": sync.model_dump(mode="json")},
+                )
+            if self.home_events is not None and sync.household_id is not None:
+                self._home_event_stop.clear()
+                self._home_event_task = asyncio.create_task(
+                    self.home_events.run(
+                        self._home_assistant_event_handler(sync.household_id),
+                        self._home_event_stop,
+                    ),
+                    name="home-assistant-state-events",
+                )
         if self.settings.custom_http_integrations_enabled:
             await self.extensions.load_enabled()
 
     async def close(self) -> None:
+        self._home_event_stop.set()
+        if self._home_event_task is not None:
+            self._home_event_task.cancel()
+            await asyncio.gather(self._home_event_task, return_exceptions=True)
+            self._home_event_task = None
         await self.extensions.close()
         await self.database.close()
+
+    def _home_assistant_event_handler(self, household_id: UUID) -> StateEventHandler:
+        async def handle(event: HomeAssistantStateEvent) -> None:
+            if not isinstance(self.home, HomeAssistantRestGateway):
+                return
+            if not self.home.apply_state_event(event.entity_id, event.new_state):
+                return
+            mapping = self.home.mapping_for_entity(event.entity_id)
+            if mapping is None:
+                return
+            await self.events.publish(
+                DomainEvent(
+                    type="device_state_changed",
+                    household_id=household_id,
+                    data={
+                        "device_id": str(mapping.device_id),
+                        "source": "home_assistant",
+                    },
+                )
+            )
+
+        return handle
 
     @staticmethod
     def _model_provider(settings: Settings) -> ModelProvider:

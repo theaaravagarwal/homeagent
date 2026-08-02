@@ -68,10 +68,12 @@ eight eligible IDs plus one deterministic selection. There is no automatic cloud
 ## Home automation
 
 `HomeAutomationGateway` has simulated and Home Assistant REST implementations. The simulator is
-the complete local demo. The REST adapter authenticates with a configured token, lists/reads
-mapped entities, and maps only an approved operation allowlist into Home Assistant services. The
-WebSocket baseline constructs authentication/subscription messages and normalizes `state_changed`
-events; a reconnecting live transport is deferred.
+the complete local demo. The REST adapter validates a fixed origin, lists/reads only reviewed
+entity mappings, filters returned attributes, and maps an approved operation allowlist into Home
+Assistant services. A local catalog synchronizer materializes only reviewed mapping metadata as
+authorization resources; discovery cannot grant authority. The optional WebSocket subscriber
+authenticates, normalizes `state_changed`, reconnects/resubscribes, updates only mapped cache
+entries, and emits only internal device IDs to the event bus.
 
 Matter, HomeKit, Thread, and Bluetooth remain owned by future Home Assistant deployment. Typed
 onboarding paths distinguish Matter multi-fabric sharing from destructive HomeKit migration and
@@ -129,9 +131,10 @@ each delivered event; a quiet already-connected socket is not proactively pushed
 ## Deployment and Pi baseline
 
 The same package has localhost, container, and Home Assistant app profiles. The base dependency set
-contains no ML framework or MCP runtime. Optional SpeechBrain is lazily isolated in the `voice`
-extra. Docker runs non-root, read-only, with dropped capabilities; systemd has basic hardening. The
-Home Assistant app skeleton is explicitly experimental.
+contains no ML framework, WebSocket client, or MCP runtime. SpeechBrain is isolated in the `voice`
+extra and the live Home Assistant transport in the `home-assistant` extra. Docker runs non-root,
+read-only, with dropped capabilities; systemd has basic hardening. The Home Assistant app skeleton
+is explicitly experimental.
 
 The latest A–H verifier measured 107.45 MiB peak RSS on WSL2 x86_64. That supports the lightweight control-
 plane direction but is not a Raspberry Pi result. CPU, latency, thermals, SD/NVMe wear, and ARM

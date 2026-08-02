@@ -42,6 +42,8 @@ class Settings(BaseSettings):
     home_gateway: Literal["simulated", "home_assistant"] = "simulated"
     home_assistant_url: str | None = None
     home_assistant_token: str | None = None
+    home_assistant_mapping_file: Path | None = None
+    home_assistant_events_enabled: bool = False
     master_key: str | None = None
     state_directory: Path = Path(".local")
     log_level: str = "INFO"
@@ -105,6 +107,11 @@ class Settings(BaseSettings):
         if not value.startswith(("http://", "https://")):
             raise ValueError("Home Assistant URL must be HTTP(S)")
         return value.rstrip("/")
+
+    @field_validator("home_assistant_mapping_file", mode="before")
+    @classmethod
+    def empty_mapping_path_is_none(cls, value: object) -> object:
+        return None if value == "" else value
 
 
 @lru_cache

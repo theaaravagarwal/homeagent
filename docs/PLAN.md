@@ -73,7 +73,7 @@ or microphone arrives. Current checklist:
   intentional single-process/quiet-WebSocket limitations.
 - [x] Add repeatable proposal-only Ollama evaluation, actor-visible untrusted resource grounding,
   and bounded loopback/LAN/external routing without making tests depend on Ollama.
-- [ ] Complete Home Assistant REST/event behavior against a stateful protocol fake, including
+- [x] Complete Home Assistant REST/event behavior against a stateful protocol fake, including
   reconnect/resubscribe and entity-registry reconciliation.
 - [ ] Add bounded WAV-to-voice-turn contracts, deterministic offline provider fakes, and safe
   speaker-profile export/deletion/re-enrollment lifecycle without adding ML to the base install.

@@ -50,6 +50,9 @@ architecture; they are not claims that deferred physical/provider integrations h
 16. **Model choice is measured with proposal-only regression cases.** On this computer Qwen3 8B
     passed 6/6 warm cases and outperformed the installed 3B/2B models on unknown-resource and
     injection behavior. The harness stores digests and executes no tool; it is not a security proof.
+17. **Home Assistant discovery is inventory, not authority.** Only a reviewed local mapping can
+    materialize an entity as a policy resource. Unmapped discovery is diagnostic and service calls
+    remain a fixed allowlist. Live events are an optional extra to keep the base ARM image smaller.
 
 Primary references:
 

@@ -46,7 +46,8 @@ from the public internet.
 - Encrypted automatic speaker-profile baseline with unknown/ambiguous handling. The built-in
   deterministic encoder is a test fixture, not biometric-quality recognition.
 - Payload-bound, expiring, one-use confirmations and redacted hash-chained audit events.
-- Optional Home Assistant REST adapter plus WebSocket state-event normalization contract.
+- Optional Home Assistant REST adapter, reviewed mapping/catalog synchronization, and reconnecting
+  WebSocket state events. See [docs/HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md).
 - Reviewed declarative HTTP skills with fixed origins/paths, closed schemas, environment-held
   secrets, response limits, and untrusted-result labeling.
 - MCP metadata import/review baseline. It deliberately cannot start or execute an MCP server.

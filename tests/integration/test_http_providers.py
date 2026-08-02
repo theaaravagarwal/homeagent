@@ -116,6 +116,7 @@ async def test_home_assistant_rest_mapping_and_service_calls() -> None:
         idempotency_key="ignored-by-ha",
     )
     assert result["operation"] == "set_lights"
+    assert result["entity_ids"] == ["light.kitchen"]
     assert (await gateway.health())["status"] == "ready"
     with pytest.raises(NotFoundError):
         await gateway.get_device(uuid4(), uuid4())
