@@ -17,7 +17,11 @@ from webauthn.registration.verify_registration_response import VerifiedRegistrat
 
 from household_agent.domain.enums import ActionStatus, IdentityAssurance
 from household_agent.errors import AuthenticationError, HouseholdError
-from household_agent.persistence.database import PasskeyChallengeRow, PasskeyCredentialRow
+from household_agent.persistence.database import (
+    PasskeyChallengeRow,
+    PasskeyCredentialRow,
+    TrustedDeviceRow,
+)
 from tests.conftest import SeededBackend
 from tests.integration.test_api import auth, client_for
 
@@ -233,3 +237,29 @@ async def test_expired_passkey_challenges_are_retained_only_until_maintenance(
         row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
     result = await backend.container.retention.run()
     assert result.passkey_challenges_deleted == 1
+
+
+async def test_registration_rechecks_trusted_device_revocation_at_finish(
+    backend: SeededBackend,
+) -> None:
+    """A stale trusted actor must not enroll a replacement passkey after device revocation."""
+    root = await backend.container.identity.authenticate_token(backend.tokens["root"])
+    assert root.trusted_device_id is not None
+    backend.container.passkeys.registration_verifier = registration_verifier
+    started = await backend.container.passkeys.start_registration(
+        root, origin="http://localhost:8787", label="Revoked laptop"
+    )
+    async with backend.container.database.session() as session:
+        device = await session.get(TrustedDeviceRow, str(root.trusted_device_id))
+        assert device is not None
+        device.revoked_at = datetime.now(UTC)
+    with pytest.raises(HouseholdError, match="trusted device is unavailable"):
+        await backend.container.passkeys.finish_registration(
+            root,
+            ceremony_id=UUID(started["ceremony_id"]),
+            label="Revoked laptop",
+            credential={"id": CREDENTIAL_ID, "response": {}},
+        )
+    async with backend.container.database.session() as session:
+        result = await session.execute(select(PasskeyCredentialRow))
+        assert result.scalars().all() == []

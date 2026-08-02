@@ -99,12 +99,29 @@ class PasskeyService:
             raise AuthorizationError("identified household member required")
         return actor.user_id
 
+    async def _active_trusted_device(self, actor: ActorContext) -> UUID:
+        """Recheck the device at the ceremony boundary; actor contexts can outlive revocation."""
+        user_id = self._identified(actor)
+        if (
+            actor.assurance is not IdentityAssurance.TRUSTED_DEVICE
+            or actor.trusted_device_id is None
+        ):
+            raise AuthorizationError("trusted-device assurance is required to add a passkey")
+        async with self.database.session() as session:
+            device = await session.get(TrustedDeviceRow, str(actor.trusted_device_id))
+        if (
+            device is None
+            or device.household_id != str(actor.household_id)
+            or device.user_id != str(user_id)
+            or device.revoked_at is not None
+        ):
+            raise AuthorizationError("trusted device is unavailable")
+        return user_id
+
     async def start_registration(
         self, actor: ActorContext, *, origin: str, label: str
     ) -> dict[str, Any]:
-        user_id = self._identified(actor)
-        if actor.assurance is not IdentityAssurance.TRUSTED_DEVICE:
-            raise AuthorizationError("trusted-device assurance is required to add a passkey")
+        user_id = await self._active_trusted_device(actor)
         cleaned_label = label.strip()
         if not cleaned_label or len(cleaned_label) > 100:
             raise HouseholdError(ErrorCode.VALIDATION, "invalid passkey label", status_code=422)
@@ -157,9 +174,7 @@ class PasskeyService:
         label: str,
         credential: dict[str, Any],
     ) -> dict[str, Any]:
-        user_id = self._identified(actor)
-        if actor.assurance is not IdentityAssurance.TRUSTED_DEVICE:
-            raise AuthorizationError("trusted-device assurance is required to add a passkey")
+        user_id = await self._active_trusted_device(actor)
         cleaned_label = label.strip()
         if not cleaned_label or len(cleaned_label) > 100:
             raise HouseholdError(ErrorCode.VALIDATION, "invalid passkey label", status_code=422)
