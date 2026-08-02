@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+import httpx
 import pytest
 from sqlalchemy import select
 from webauthn.authentication.verify_authentication_response import VerifiedAuthentication
@@ -15,6 +16,7 @@ from webauthn.helpers.structs import (
 )
 from webauthn.registration.verify_registration_response import VerifiedRegistration
 
+from household_agent.api.app import create_app
 from household_agent.domain.enums import ActionStatus, ConfirmationStatus, IdentityAssurance
 from household_agent.errors import AuthenticationError, HouseholdError
 from household_agent.persistence.database import (
@@ -133,6 +135,7 @@ async def enroll_root_passkey(backend: SeededBackend) -> UUID:
             },
         )
         assert completed.status_code == 201
+        assert completed.headers["cache-control"] == "no-store"
         assert completed.json()["user_verified"] is True
         assert completed.json()["label"] == "Owner laptop"
         return UUID(completed.json()["id"])
@@ -165,6 +168,76 @@ async def test_passkey_registration_listing_and_revocation(backend: SeededBacken
         )
 
 
+async def test_passkey_api_feature_auth_role_and_typed_error_boundaries(
+    backend: SeededBackend,
+) -> None:
+    disabled_settings = backend.container.settings.model_copy(update={"passkeys_enabled": False})
+    disabled_app = create_app(disabled_settings, container=backend.container)
+    async with disabled_app.router.lifespan_context(disabled_app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(disabled_app), base_url="http://test"
+        ) as client:
+            disabled = await client.get("/api/v1/auth/passkeys", headers=auth(backend, "root"))
+    assert disabled.status_code == 503
+    assert disabled.json()["code"] == "integration_unavailable"
+
+    root = await backend.container.identity.authenticate_token(backend.tokens["root"])
+    untrusted_token = await backend.container.identity.issue_token(
+        root.household_id,
+        root.user_id,
+        label="API passkey boundary",
+        scopes=["api:*"],
+        ttl_seconds=600,
+        trusted_device=False,
+    )
+    async with client_for(backend) as client:
+        unauthenticated = await client.post(
+            "/api/v1/auth/passkeys/registration/options",
+            json={"origin": "http://localhost:8787", "label": "Owner laptop"},
+        )
+        assert unauthenticated.status_code == 401
+        assert unauthenticated.json()["code"] == "authentication_failure"
+        untrusted_actor = await client.post(
+            "/api/v1/auth/passkeys/registration/options",
+            headers={"Authorization": f"Bearer {untrusted_token.token}"},
+            json={"origin": "http://localhost:8787", "label": "Untrusted laptop"},
+        )
+        assert untrusted_actor.status_code == 403
+        assert untrusted_actor.json()["code"] == "authorization_denial"
+        invalid_body = await client.post(
+            "/api/v1/auth/passkeys/registration/options",
+            headers=auth(backend, "root"),
+            json={"origin": "http://localhost:8787", "label": "Owner", "extra": True},
+        )
+        assert invalid_body.status_code == 422
+        assert invalid_body.json()["code"] == "validation_error"
+        invalid_origin = await client.post(
+            "/api/v1/auth/passkeys/registration/options",
+            headers=auth(backend, "root"),
+            json={"origin": "http://10.0.0.65:8787", "label": "Owner"},
+        )
+        assert invalid_origin.status_code == 401
+        assert invalid_origin.json()["code"] == "authentication_failure"
+
+
+async def test_passkey_api_listing_and_revoke_enforce_owner_scope(backend: SeededBackend) -> None:
+    passkey_id = await enroll_root_passkey(backend)
+    async with client_for(backend) as client:
+        own_list = await client.get("/api/v1/auth/passkeys", headers=auth(backend, "aarav"))
+        assert own_list.status_code == 200
+        assert own_list.json() == []
+        denied = await client.delete(
+            f"/api/v1/auth/passkeys/{passkey_id}", headers=auth(backend, "aarav")
+        )
+        assert denied.status_code == 403
+        assert denied.json()["code"] == "authorization_denial"
+        invalid_id = await client.delete(
+            "/api/v1/auth/passkeys/not-a-uuid", headers=auth(backend, "root")
+        )
+        assert invalid_id.status_code == 422
+        assert invalid_id.json()["code"] == "validation_error"
+
+
 async def test_passkey_executes_only_the_bound_confirmation_once(backend: SeededBackend) -> None:
     await enroll_root_passkey(backend)
     backend.container.passkeys.authentication_verifier = authentication_verifier
@@ -182,6 +255,7 @@ async def test_passkey_executes_only_the_bound_confirmation_once(backend: Seeded
             json={"action_hash": action_hash, "origin": "http://localhost:8787"},
         )
         assert options.status_code == 200
+        assert options.headers["cache-control"] == "no-store"
         assert options.json()["public_key"]["userVerification"] == "required"
         payload = {
             "ceremony_id": options.json()["ceremony_id"],
@@ -204,6 +278,7 @@ async def test_passkey_executes_only_the_bound_confirmation_once(backend: Seeded
             json=payload,
         )
         assert executed.status_code == 200
+        assert executed.headers["cache-control"] == "no-store"
         assert executed.json()["status"] == ActionStatus.EXECUTED.value
         replay = await client.post(
             f"/api/v1/confirmations/{confirmation_id}/passkey/verify",
@@ -211,6 +286,28 @@ async def test_passkey_executes_only_the_bound_confirmation_once(backend: Seeded
             json=payload,
         )
         assert replay.status_code == 401
+        assert replay.json()["code"] == "authentication_failure"
+
+
+async def test_passkey_confirmation_api_maps_typed_and_unenrolled_errors(
+    backend: SeededBackend,
+) -> None:
+    confirmation_id, action_hash = await pending_security_confirmation(backend)
+    async with client_for(backend) as client:
+        malformed = await client.post(
+            f"/api/v1/confirmations/{confirmation_id}/passkey/options",
+            headers=auth(backend, "root"),
+            json={"origin": "http://localhost:8787", "action_hash": "wrong"},
+        )
+        assert malformed.status_code == 422
+        assert malformed.json()["code"] == "validation_error"
+        unenrolled = await client.post(
+            f"/api/v1/confirmations/{confirmation_id}/passkey/options",
+            headers=auth(backend, "root"),
+            json={"origin": "http://localhost:8787", "action_hash": action_hash},
+        )
+        assert unenrolled.status_code == 401
+        assert unenrolled.json()["code"] == "authentication_failure"
 
 
 async def test_passkey_origin_identity_payload_and_integrity_fail_closed(
