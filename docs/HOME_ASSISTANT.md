@@ -34,6 +34,35 @@ response sizes, filters attributes, and reconciles mapped/missing/unmapped entit
 WebSocket events authenticate, subscribe only to `state_changed`, reconnect with bounded backoff,
 update only mapped cache entries, and publish only internal device IDs to the local event bus.
 
+## Isolated local protocol lab
+
+`deploy/home-assistant-lab/` is an opt-in, synthetic-only compatibility lab. Its pinned Home
+Assistant container binds only `127.0.0.1:8123`; it is not started by the normal compose stack or
+by tests. The configuration contains virtual template light, cover, temperature, and occupancy
+entities only—never real device discovery, household data, or credentials.
+
+Start it from the lab directory:
+
+```bash
+cd deploy/home-assistant-lab
+docker compose up -d
+```
+
+Complete the local onboarding UI at `http://127.0.0.1:8123`, create a dedicated long-lived access
+token, and keep that token in your shell only. Do not put it in `.env`, mappings, compose files,
+or command history. Then run the opt-in verifier from the repository root:
+
+```bash
+read -rs HOUSEHOLD_AGENT_HA_LAB_TOKEN
+export HOUSEHOLD_AGENT_HA_LAB_TOKEN
+uv run --extra home-assistant python scripts/verify_home_assistant_lab.py
+unset HOUSEHOLD_AGENT_HA_LAB_TOKEN
+```
+
+The verifier accepts only `http://127.0.0.1:8123` or `http://localhost:8123`; it authenticates,
+checks the reviewed lab mapping, calls only the mapped light/cover services, and opens two fresh
+WebSocket subscriptions to verify a reconnect. Its output is a token-free boolean/count report.
+
 ## Boundaries
 
 - The model never receives the Home Assistant token or raw entity attributes.
@@ -43,8 +72,8 @@ update only mapped cache entries, and publish only internal device IDs to the lo
   are not exposed as tools.
 - The HTTP adapter remains authoritative for reads after reconnect; WebSocket state is a cache and
   notification path.
-- This implementation is protocol-tested against a stateful offline fake, not yet against physical
-  devices or a real Home Assistant release.
+- This implementation is protocol-tested against a stateful offline fake. The isolated lab is a
+  manual compatibility check, not a physical-device qualification.
 
 Protocol references: [REST API](https://developers.home-assistant.io/docs/api/rest/),
 [WebSocket API](https://developers.home-assistant.io/docs/api/websocket/), and

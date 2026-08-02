@@ -1,0 +1,16 @@
+# Opt-in local protocol lab. This is intentionally not part of the application compose stack.
+services:
+  home-assistant-lab:
+    image: ghcr.io/home-assistant/home-assistant:2025.1.4
+    container_name: household-agent-home-assistant-lab
+    restart: "no"
+    ports:
+      - "127.0.0.1:8123:8123"
+    volumes:
+      - ./config:/config
+    environment:
+      TZ: UTC
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

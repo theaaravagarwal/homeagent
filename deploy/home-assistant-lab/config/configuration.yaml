@@ -1,0 +1,80 @@
+# Synthetic-only Home Assistant lab entities. Do not add household devices or credentials here.
+default_config:
+
+homeassistant:
+  name: Household Agent Protocol Lab
+  unit_system: imperial
+  time_zone: UTC
+
+http:
+  ip_ban_enabled: true
+  login_attempts_threshold: 5
+
+input_boolean:
+  lab_safe_light:
+    name: Lab Safe Light State
+    initial: false
+  lab_occupied:
+    name: Lab Occupancy State
+    initial: false
+
+input_number:
+  lab_blind_position:
+    name: Lab Blind Position
+    min: 0
+    max: 100
+    step: 1
+    initial: 0
+
+template:
+  - light:
+      - name: Lab Safe Light
+        unique_id: household_agent_lab_safe_light
+        state: "{{ is_state('input_boolean.lab_safe_light', 'on') }}"
+        turn_on:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: input_boolean.lab_safe_light
+        turn_off:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: input_boolean.lab_safe_light
+  - cover:
+      - name: Lab Blinds
+        unique_id: household_agent_lab_blinds
+        state: >-
+          {% if states('input_number.lab_blind_position') | int == 0 %}
+            closed
+          {% else %}
+            open
+          {% endif %}
+        position: "{{ states('input_number.lab_blind_position') | int }}"
+        open_cover:
+          - action: input_number.set_value
+            target:
+              entity_id: input_number.lab_blind_position
+            data:
+              value: 100
+        close_cover:
+          - action: input_number.set_value
+            target:
+              entity_id: input_number.lab_blind_position
+            data:
+              value: 0
+        set_cover_position:
+          - action: input_number.set_value
+            target:
+              entity_id: input_number.lab_blind_position
+            data:
+              value: "{{ position }}"
+  - sensor:
+      - name: Lab Temperature
+        unique_id: household_agent_lab_temperature
+        device_class: temperature
+        unit_of_measurement: "°F"
+        state: "71.5"
+  - binary_sensor:
+      - name: Lab Occupancy
+        unique_id: household_agent_lab_occupancy
+        device_class: occupancy
+        state: "{{ is_state('input_boolean.lab_occupied', 'on') }}"

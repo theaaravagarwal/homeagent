@@ -1,0 +1,42 @@
+[
+  {
+    "device_id": "11111111-1111-4111-8111-111111111111",
+    "entity_id": "light.lab_safe_light",
+    "room_id": "22222222-2222-4222-8222-222222222222",
+    "room_slug": "lab",
+    "room_name": "Protocol Lab",
+    "room_shared": true,
+    "resource_slug": "lab_safe_light",
+    "resource_name": "Lab Safe Light"
+  },
+  {
+    "device_id": "33333333-3333-4333-8333-333333333333",
+    "entity_id": "cover.lab_blinds",
+    "room_id": "22222222-2222-4222-8222-222222222222",
+    "room_slug": "lab",
+    "room_name": "Protocol Lab",
+    "room_shared": true,
+    "resource_slug": "lab_blinds",
+    "resource_name": "Lab Blinds"
+  },
+  {
+    "device_id": "44444444-4444-4444-8444-444444444444",
+    "entity_id": "sensor.lab_temperature",
+    "room_id": "22222222-2222-4222-8222-222222222222",
+    "room_slug": "lab",
+    "room_name": "Protocol Lab",
+    "room_shared": true,
+    "resource_slug": "lab_temperature",
+    "resource_name": "Lab Temperature"
+  },
+  {
+    "device_id": "55555555-5555-4555-8555-555555555555",
+    "entity_id": "binary_sensor.lab_occupancy",
+    "room_id": "22222222-2222-4222-8222-222222222222",
+    "room_slug": "lab",
+    "room_name": "Protocol Lab",
+    "room_shared": true,
+    "resource_slug": "lab_occupancy",
+    "resource_name": "Lab Occupancy"
+  }
+]
