@@ -111,3 +111,14 @@ async def test_evaluation_script_keeps_stdout_redacted_json(monkeypatch) -> None
         "private response body",
     ):
         assert private_text not in rendered
+
+
+def test_evaluation_script_defaults_match_configured_local_model(monkeypatch) -> None:
+    module = _script_module()
+    monkeypatch.setattr(module.sys, "argv", ["evaluate_models.py"])
+
+    arguments = module.parse_args()
+
+    assert arguments.models == ["qwen3:8b"]
+    assert arguments.timeout == 75
+    assert arguments.phases == ["warm"]

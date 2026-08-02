@@ -98,7 +98,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--url", default="http://127.0.0.1:11434")
     parser.add_argument("--model", dest="models", action="append", default=[])
     parser.add_argument("--all-installed", action="store_true")
-    parser.add_argument("--timeout", type=float, default=60)
+    parser.add_argument("--timeout", type=float, default=75)
     parser.add_argument("--max-output-tokens", type=int, default=384)
     parser.add_argument("--keep-alive", default="10m")
     parser.add_argument("--minimum-pass-rate", type=float, default=0.0)
