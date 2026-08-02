@@ -23,6 +23,21 @@ uv run household-agent audit list
 uv run household-agent test-scenario all
 ```
 
+## Encrypted backup and restore drill
+
+```bash
+uv run household-agent database backup ./household-agent.backup
+uv run household-agent database restore ./household-agent.backup ./restored-household-agent.db
+HOUSEHOLD_AGENT_DATABASE_URL=sqlite+aiosqlite:///./restored-household-agent.db \
+  uv run household-agent doctor
+```
+
+The backup command uses SQLite's online backup API, so it captures a consistent snapshot even in
+WAL mode. The JSON envelope reveals only format, time, schema revision, and key-version metadata;
+the database is authenticated and encrypted. Restore refuses an existing target, a modified
+envelope, a wrong key, an unsupported schema revision, and an invalid SQLite database. The local
+master key is not included: store a protected recovery copy separately before relying on backups.
+
 Demo `--user` is local impersonation and is disabled when demo mode is false. It is not a production
 login mechanism.
 

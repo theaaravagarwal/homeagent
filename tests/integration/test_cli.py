@@ -77,6 +77,27 @@ def test_cli_setup_and_error_paths(cli_environment: Path) -> None:
     assert unknown_device.exit_code != 0
 
 
+def test_cli_encrypted_backup_and_restore(cli_environment: Path, tmp_path: Path) -> None:
+    seeded = runner.invoke(app, ["demo", "seed", "--reset"])
+    assert seeded.exit_code == 0, seeded.output
+    backup = tmp_path / "operator.backup"
+    restored = tmp_path / "operator-restored.db"
+
+    created = runner.invoke(app, ["database", "backup", str(backup)])
+    assert created.exit_code == 0, created.output
+    assert '"schema_revision": "0001_initial"' in created.output
+    assert backup.is_file()
+
+    restore = runner.invoke(app, ["database", "restore", str(backup), str(restored)])
+    assert restore.exit_code == 0, restore.output
+    assert "Configure HOUSEHOLD_AGENT_DATABASE_URL explicitly" in restore.output
+    assert restored.is_file()
+
+    overwrite = runner.invoke(app, ["database", "restore", str(backup), str(restored)])
+    assert overwrite.exit_code == 1
+    assert "already exists" in overwrite.output
+
+
 def test_cli_serve_uses_validated_local_settings(
     cli_environment: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

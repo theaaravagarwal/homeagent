@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -16,7 +17,13 @@ from household_agent.domain.enums import (
 from household_agent.domain.schemas import AgentRequest, CapabilityGrant, SafetyRule, ToolInvocation
 from household_agent.errors import ErrorCode, HouseholdError
 from household_agent.identity.service import ActorContext
-from household_agent.persistence.database import AuditRow, ConfirmationRow, GrantRow, UserRow
+from household_agent.persistence.database import (
+    AuditRow,
+    ConfirmationRow,
+    GrantRow,
+    HouseholdRow,
+    UserRow,
+)
 from household_agent.policy.confirmation import canonical_action_hash
 from household_agent.policy.engine import ResourceContext
 from household_agent.policy.service import new_rule
@@ -145,6 +152,22 @@ async def test_audit_redaction_chain_and_tamper_detection(backend: SeededBackend
     assert not valid and index >= 0
 
 
+async def test_concurrent_audit_appends_remain_one_linear_chain(backend: SeededBackend) -> None:
+    events = await asyncio.gather(
+        *(
+            backend.container.audit.append(
+                DEMO_HOUSEHOLD_ID,
+                AuditEventType.CONFIG_CHANGED,
+                detail={"concurrent_test_index": index},
+            )
+            for index in range(25)
+        )
+    )
+    assert len({event.event_hash for event in events}) == 25
+    valid, count = await backend.container.audit.verify_chain(DEMO_HOUSEHOLD_ID)
+    assert valid and count >= 25
+
+
 async def test_persistent_grant_and_custom_rule(backend: SeededBackend) -> None:
     guest = await backend.container.identity.demo_actor("guest")
     private_room = next(
@@ -207,6 +230,42 @@ async def test_unique_root_setup_service_on_clean_database(tmp_path) -> None:
                 select(UserRow).where(UserRow.role == UserRole.ROOT.value)
             )
         assert len(roots.scalars().all()) == 1
+    finally:
+        await container.close()
+
+
+async def test_concurrent_root_setup_creates_exactly_one_household(tmp_path) -> None:
+    from household_agent.config import Settings
+    from household_agent.container import Container
+    from household_agent.models.gateway import FakeModelProvider
+
+    settings = Settings(
+        database_url=f"sqlite+aiosqlite:///{tmp_path / 'concurrent-setup.db'}",
+        state_directory=tmp_path / "state",
+        model_provider="fake",
+        test_mode=True,
+    )
+    container = Container(settings, model=FakeModelProvider())
+    await container.initialize()
+    try:
+        results = await asyncio.gather(
+            container.setup.create("Home One", "Owner One", "owner_one"),
+            container.setup.create("Home Two", "Owner Two", "owner_two"),
+            return_exceptions=True,
+        )
+        successes = [result for result in results if not isinstance(result, BaseException)]
+        conflicts = [result for result in results if isinstance(result, HouseholdError)]
+        assert len(successes) == 1
+        assert len(conflicts) == 1 and conflicts[0].code is ErrorCode.CONFLICT
+        async with container.database.session() as session:
+            households = (await session.execute(select(HouseholdRow))).scalars().all()
+            roots = (
+                (await session.execute(select(UserRow).where(UserRow.role == UserRole.ROOT.value)))
+                .scalars()
+                .all()
+            )
+        assert len(households) == 1
+        assert len(roots) == 1
     finally:
         await container.close()
 

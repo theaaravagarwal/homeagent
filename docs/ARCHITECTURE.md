@@ -84,10 +84,20 @@ baseline from being confused with a production sandbox.
 
 ## Persistence, events, and observability
 
-SQLite stores durable state and an Alembic revision marker. The in-process event bus publishes
-simulated state changes to an authenticated WebSocket. Audit events use redacted canonical JSON and
-a per-household previous-hash chain. IDs cover requests, actions, tools, confirmations, sessions,
-and audit correlations; API responses expose correlation and timing headers.
+SQLite stores durable state and an Alembic revision marker. Startup applies immutable packaged
+migrations or fails closed when automatic migration is disabled. Every connection enables foreign
+keys, WAL mode, and a bounded busy timeout. Short authority read-modify-write sequences use
+`BEGIN IMMEDIATE`, which serializes household bootstrap and per-household audit-chain appends across
+processes. The in-process event bus publishes simulated state changes to an authenticated
+WebSocket. Audit events use redacted canonical JSON and a per-household previous-hash chain. IDs
+cover requests, actions, tools, confirmations, sessions, and audit correlations; API responses
+expose correlation and timing headers.
+
+The operator can create an online SQLite snapshot encrypted and authenticated by the installation
+master-key provider. Restore authenticates and validates the snapshot but only creates a new mode-
+0600 database; it never mutates the live path. This supports explicit recovery drills while
+avoiding an unsafe in-place restore. Backup confidentiality still depends on independently
+protecting and recovering the master key.
 
 The chain is tamper-evident, not tamper-proof: a privileged database attacker can rebuild it.
 Confirmation payloads and idempotency keys are independently bound to canonical action hashes.
@@ -99,6 +109,6 @@ contains no ML framework or MCP runtime. Optional SpeechBrain is lazily isolated
 extra. Docker runs non-root, read-only, with dropped capabilities; systemd has basic hardening. The
 Home Assistant app skeleton is explicitly experimental.
 
-The A–H verifier measured 75.64 MiB peak RSS on WSL2 x86_64. That supports the lightweight control-
+The latest A–H verifier measured 107.45 MiB peak RSS on WSL2 x86_64. That supports the lightweight control-
 plane direction but is not a Raspberry Pi result. CPU, latency, thermals, SD/NVMe wear, and ARM
 speaker inference must be measured on the selected board.

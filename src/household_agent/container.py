@@ -20,6 +20,7 @@ from household_agent.models.gateway import FakeModelProvider, ModelProvider, Oll
 from household_agent.orchestration.events import EventBus
 from household_agent.orchestration.orchestrator import Orchestrator
 from household_agent.orchestration.parser import DeterministicParser
+from household_agent.persistence.backup import SQLiteBackupService
 from household_agent.persistence.database import Database
 from household_agent.policy.confirmation import ConfirmationService
 from household_agent.policy.privacy import PrivacyRouter
@@ -47,6 +48,7 @@ class Container:
             if settings.master_key
             else LocalKeyProvider.load_or_create(key_path)
         )
+        self.backups = SQLiteBackupService(settings.database_url, self.keys)
         self.secrets = EnvironmentSecretProvider()
         self.events = EventBus()
         self.audit = AuditService(self.database, self.redactor)
@@ -112,7 +114,7 @@ class Container:
         self.seeder = DemoSeeder(self.database)
 
     async def initialize(self) -> None:
-        await self.database.create_schema()
+        await self.database.ensure_schema(auto_migrate=self.settings.database_auto_migrate)
         if self.settings.custom_http_integrations_enabled:
             await self.extensions.load_enabled()
 

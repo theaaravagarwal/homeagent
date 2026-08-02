@@ -27,6 +27,16 @@ architecture; they are not claims that deferred physical/provider integrations h
 9. **Bluetooth reach is a Home Assistant concern.** Official Home Assistant documentation supports
    remote adapters/ESPHome proxies, so the butler backend records topology/health rather than
    owning radio drivers.
+10. **Alembic, not ORM `create_all`, owns durable schema evolution.** The initial revision contains
+    explicit frozen operations, is packaged into wheels/images, and is checked against current ORM
+    metadata. This prevents future model changes from silently rewriting migration history.
+11. **Backups are encrypted restore-to-new artifacts.** Online SQLite snapshots handle WAL safely;
+    AES-GCM binds the header and database; restore refuses overwrites. In-place recovery and key
+    escrow are operationally riskier and remain deferred until a tested appliance workflow exists.
+12. **CI separates portable Python gates from ARM64 construction.** The quality job runs offline-
+    capable tests, migration drift, scenarios, and wheel smoke checks. A QEMU/buildx job proves the
+    base control-plane image can be constructed for ARM64; actual Pi performance remains a hardware
+    measurement, not a CI claim.
 
 Primary references:
 

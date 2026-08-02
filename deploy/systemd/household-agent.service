@@ -8,6 +8,8 @@ Type=simple
 User=household-agent
 Group=household-agent
 WorkingDirectory=/opt/household-agent
+Environment=HOUSEHOLD_AGENT_STATE_DIRECTORY=/var/lib/household-agent
+Environment=HOUSEHOLD_AGENT_DATABASE_URL=sqlite+aiosqlite:////var/lib/household-agent/household-agent.db
 EnvironmentFile=-/etc/household-agent.env
 ExecStart=/opt/household-agent/.venv/bin/household-agent serve
 Restart=on-failure
@@ -17,6 +19,8 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/var/lib/household-agent
+StateDirectory=household-agent
+StateDirectoryMode=0700
 RestrictSUIDSGID=true
 LockPersonality=true
 RestrictRealtime=true

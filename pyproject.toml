@@ -44,6 +44,9 @@ household-agent = "household_agent.cli.app:app"
 [tool.hatch.build.targets.wheel]
 packages = ["src/household_agent"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"migrations" = "household_agent/migrations"
+
 [tool.ruff]
 target-version = "py312"
 line-length = 100

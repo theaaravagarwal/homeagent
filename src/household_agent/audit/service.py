@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -36,10 +36,9 @@ class AuditService:
         cleaned, redactions = self.redactor.redact(detail or {})
         if redactions:
             cleaned["redaction_count"] = redactions
-        created_at = datetime.now(UTC)
         event_id = uuid4()
         correlation = correlation_id or uuid4()
-        async with self.database.session() as session:
+        async with self.database.immediate_session() as session:
             previous_result = await session.execute(
                 select(AuditRow)
                 .where(AuditRow.household_id == str(household_id))
@@ -48,6 +47,13 @@ class AuditService:
             )
             previous = previous_result.scalar_one_or_none()
             previous_hash = previous.event_hash if previous else ""
+            created_at = datetime.now(UTC)
+            if previous is not None:
+                previous_created_at = previous.created_at
+                if previous_created_at.tzinfo is None:
+                    previous_created_at = previous_created_at.replace(tzinfo=UTC)
+                if created_at <= previous_created_at:
+                    created_at = previous_created_at + timedelta(microseconds=1)
             payload = {
                 "id": str(event_id),
                 "household_id": str(household_id),

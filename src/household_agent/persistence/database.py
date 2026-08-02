@@ -5,7 +5,17 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    event,
+)
 from sqlalchemy import text as sql_text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -15,6 +25,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from household_agent.persistence.migrations import upgrade_database
 from household_agent.persistence.version import SCHEMA_REVISION
 
 
@@ -304,27 +315,40 @@ class ConsentRow(Base):
 class Database:
     def __init__(self, url: str) -> None:
         self.engine: AsyncEngine = create_async_engine(url, future=True)
+        if self.engine.url.get_backend_name() == "sqlite":
+            event.listen(self.engine.sync_engine, "connect", self._configure_sqlite)
         self.session_factory = async_sessionmaker(self.engine, expire_on_commit=False)
 
+    @staticmethod
+    def _configure_sqlite(dbapi_connection: Any, _: Any) -> None:
+        """Apply appliance-safe invariants to every SQLite connection."""
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.execute("PRAGMA busy_timeout=30000")
+            cursor.execute("PRAGMA journal_mode=WAL")
+        finally:
+            cursor.close()
+
     async def create_schema(self) -> None:
-        async with self.engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
-            await connection.execute(
-                sql_text(
-                    "CREATE TABLE IF NOT EXISTS alembic_version "
-                    "(version_num VARCHAR(32) NOT NULL PRIMARY KEY)"
-                )
-            )
-            current = await connection.scalar(sql_text("SELECT version_num FROM alembic_version"))
-            if current is None:
-                await connection.execute(
-                    sql_text("INSERT INTO alembic_version(version_num) VALUES (:revision)"),
-                    {"revision": SCHEMA_REVISION},
-                )
+        """Upgrade the database through packaged, immutable Alembic revisions."""
+        await self.engine.dispose()
+        await upgrade_database(str(self.engine.url))
 
     async def drop_schema(self) -> None:
         async with self.engine.begin() as connection:
             await connection.run_sync(Base.metadata.drop_all)
+            await connection.execute(sql_text("DROP TABLE IF EXISTS alembic_version"))
+
+    async def ensure_schema(self, *, auto_migrate: bool) -> None:
+        status = await self.migration_status()
+        if status["pending"] and not auto_migrate:
+            raise RuntimeError(
+                f"database migration required: current={status['current']!r}, "
+                f"expected={status['expected']!r}"
+            )
+        if status["pending"]:
+            await self.create_schema()
 
     async def migration_status(self) -> dict[str, str | bool | None]:
         async with self.engine.connect() as connection:
@@ -347,6 +371,26 @@ class Database:
     async def session(self) -> AsyncIterator[AsyncSession]:
         async with self.session_factory() as session:
             try:
+                yield session
+                await session.commit()
+            except Exception:
+                await session.rollback()
+                raise
+
+    @asynccontextmanager
+    async def immediate_session(self) -> AsyncIterator[AsyncSession]:
+        """Open a SQLite write transaction before reading mutable invariants.
+
+        ``BEGIN IMMEDIATE`` serializes read-modify-write sequences across processes, not merely
+        across coroutines in this process. It is intentionally reserved for short authority
+        transactions such as audit-chain appends and one-time household bootstrap.
+        """
+        async with self.session_factory() as session:
+            try:
+                if self.engine.url.get_backend_name() == "sqlite":
+                    await session.execute(sql_text("BEGIN IMMEDIATE"))
+                else:  # pragma: no cover - SQLite is the supported persistence backend
+                    await session.begin()
                 yield session
                 await session.commit()
             except Exception:

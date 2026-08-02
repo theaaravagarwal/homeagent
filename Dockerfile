@@ -11,6 +11,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
+COPY migrations ./migrations
 RUN pip install --no-cache-dir . && \
     groupadd --system household-agent && \
     useradd --system --gid household-agent --home-dir /data household-agent && \

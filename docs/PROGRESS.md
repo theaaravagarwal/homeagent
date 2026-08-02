@@ -18,6 +18,12 @@ typed tool invocation, local simulations, and Scenarios A–H. It contains no pr
 - OAuth PKCE/encrypted credential, MCP review-only, hardware/consent/key/sandbox baselines.
 - FastAPI, CLI, diagnostic/event endpoints, structured errors, limits, packaging, and scripts.
 - Unit, integration, contract, security, and A–H end-to-end tests.
+- Concurrency-safe audit/bootstrap transactions, enforced SQLite foreign keys/WAL/busy timeout,
+  explicit immutable Alembic migration, migration drift/restart tests, and startup fail-closed mode.
+- Authenticated encrypted online SQLite backup and restore-to-new-file with CLI and corruption,
+  wrong-key, overwrite, permissions, migration, and restored-data checks.
+- GitHub Actions definition for quality/wheel gates and ARM64 image construction. The workflow is
+  committed configuration; it has not yet run on a GitHub-hosted runner.
 
 ## Partial baselines (honestly not production-complete)
 
@@ -38,32 +44,34 @@ HomeKit, Bluetooth, Thread, lock/alarm hardware; real personal-provider OAuth; c
 payments; executable third-party sandbox; hardware keys; production biometric/legal/retention
 flows; public deployment; multi-home/high availability.
 
-## Exact verification results (2026-08-02)
+## Exact verification results (2026-08-02, current worktree)
 
 - Python: 3.12.13 on WSL2 x86_64.
-- `uv run ruff format --check .`: pass (103 files already formatted).
+- `uv run ruff format --check .`: pass (107 files already formatted).
 - `uv run ruff check .`: pass (`All checks passed!`).
-- `uv run mypy src`: pass (`Success: no issues found in 68 source files`).
-- `uv run pytest`: 129 passed in 6.99 seconds.
-- `uv run pytest --cov=src/household_agent --cov-report=term-missing`: 129 passed in
-  10.81 seconds; 87.97% overall branch-aware coverage; configured 85% gate passed.
-- Critical coverage from the JSON report: policy engine 98.50%; privacy router 100%; confirmation
-  service 100%; persistent policy service 100%; closed tool registry 100%.
+- `uv run mypy src`: pass (`Success: no issues found in 70 source files`).
+- `uv run pytest -q`: 139 passed in 8.73 seconds.
+- `uv run pytest --cov=src/household_agent --cov-report=term-missing`: 139 passed in
+  15.39 seconds; 87.84% overall branch-aware coverage; configured 85% gate passed.
+- Critical coverage from the JSON report: policy engine 98%; privacy router 100%; confirmation
+  service 100%; persistent policy service 100%; closed tool registry 100%; audit service 96%.
 - `uv run python scripts/verify_backend.py`: Scenarios A–H all passed; audit chain valid with 49
   events; schema `0001_initial` current; fake model and simulated home ready.
-- `uv run python scripts/validate_packaging.py`: pass, eight required packaging/source files found.
-- `uv run alembic heads`: `0001_initial (head)`.
+- `uv run python scripts/validate_packaging.py`: pass, ten required packaging/source files found.
+- Fresh-database `alembic upgrade head`, `alembic current`, and `alembic check`: pass;
+  `0001_initial (head)` and `No new upgrade operations detected`.
 - `uv build`: wheel and source distribution built successfully.
-- Fresh-wheel verification: the wheel installed with 35 runtime packages into an isolated Python
-  3.12 environment; installed CLI help loaded and installed-package Scenarios A–H all passed.
-- `uv run python scripts/measure_resources.py`: 75.64 MiB peak RSS on x86_64; not an ARM result.
-- Live default server: startup completed on `127.0.0.1:8787`; `/health`, `/ready`, authenticated
-  `/api/v1/models`, and `/openapi.json` returned HTTP 200. Ollama was absent and model health
-  reported `unavailable`; simulator/database remained ready.
+- Fresh-wheel verification: the newly built wheel installed into an isolated Python 3.12
+  environment; its packaged migration seeded a fresh database and `doctor` reported database,
+  migration, simulated home, fake model, and audit chain ready.
+- `uv run python scripts/measure_resources.py`: 107.45 MiB peak RSS on x86_64; not an ARM result.
+- Live isolated server with fake model and no Home Assistant: startup migrated a fresh database;
+  `/health`, `/ready`, and `/openapi.json` returned HTTP 200, then shutdown completed cleanly.
 - `household-agent doctor`: configuration/database/migration/home/audit ready, simulator active,
   Ollama honestly unavailable, deterministic voice ready, physical hardware simulated.
 - Audit-content inspection: 49 audit rows; zero matches for seeded email/injection text, fixture
   connector credential, password/token field names, or once-shown root-token labels.
 - Frontend inspection: no `package.json`, Next.js/Vite configuration, or frontend build tree.
-- Docker image build was not run because only the Docker 29.1.3 client is present; no Docker daemon
-  socket exists. Static packaging validation and clean-wheel execution passed.
+- Docker/ARM64 image build was not run locally because no usable Docker daemon was verified. The
+  new CI job defines QEMU/buildx ARM64 construction; static packaging and clean-wheel execution
+  passed locally.

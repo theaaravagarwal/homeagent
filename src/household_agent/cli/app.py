@@ -4,6 +4,7 @@ import asyncio
 import json
 import platform
 import sys
+from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
@@ -16,6 +17,7 @@ from household_agent.config import get_settings
 from household_agent.container import Container
 from household_agent.domain.schemas import AgentRequest
 from household_agent.errors import HouseholdError
+from household_agent.persistence.backup import BackupError
 from household_agent.persistence.database import ConfirmationRow, DeviceRow, IntegrationRow
 from household_agent.simulation.scenarios import ScenarioRunner
 
@@ -25,11 +27,13 @@ devices_app = typer.Typer(help="Device commands")
 confirmations_app = typer.Typer(help="Confirmation commands")
 audit_app = typer.Typer(help="Audit commands")
 voice_app = typer.Typer(help="Voice readiness commands")
+database_app = typer.Typer(help="Encrypted local database backup and restore commands")
 app.add_typer(demo_app, name="demo")
 app.add_typer(devices_app, name="devices")
 app.add_typer(confirmations_app, name="confirmations")
 app.add_typer(audit_app, name="audit")
 app.add_typer(voice_app, name="voice")
+app.add_typer(database_app, name="database")
 
 
 async def _container() -> Container:
@@ -87,6 +91,48 @@ def demo_seed(reset: Annotated[bool, typer.Option("--reset")] = False) -> None:
 @demo_app.command("reset")
 def demo_reset() -> None:
     demo_seed(reset=True)
+
+
+@database_app.command("backup")
+def database_backup(output: Path) -> None:
+    """Create an authenticated encrypted backup without stopping the service."""
+
+    async def run() -> None:
+        container = await _container()
+        try:
+            result = await asyncio.to_thread(container.backups.create, output)
+            typer.echo(json.dumps(result.model_dump(mode="json"), indent=2))
+        except BackupError as exc:
+            typer.echo(f"Backup failed: {exc}", err=True)
+            raise typer.Exit(1) from exc
+        finally:
+            await container.close()
+
+    asyncio.run(run())
+
+
+@database_app.command("restore")
+def database_restore(backup: Path, target: Path) -> None:
+    """Authenticate and restore a backup to a new database path."""
+
+    async def run() -> None:
+        # Restore does not initialize or mutate the configured live database. The caller must
+        # explicitly switch HOUSEHOLD_AGENT_DATABASE_URL after inspecting the new file.
+        container = Container(get_settings())
+        try:
+            result = await asyncio.to_thread(container.backups.restore_to_new, backup, target)
+            typer.echo(json.dumps(result.model_dump(mode="json"), indent=2))
+            typer.echo(
+                "Restore created a new database. Configure HOUSEHOLD_AGENT_DATABASE_URL "
+                "explicitly to use it."
+            )
+        except BackupError as exc:
+            typer.echo(f"Restore failed: {exc}", err=True)
+            raise typer.Exit(1) from exc
+        finally:
+            await container.close()
+
+    asyncio.run(run())
 
 
 @app.command()

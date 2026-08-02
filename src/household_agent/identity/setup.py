@@ -38,7 +38,9 @@ class HouseholdSetupService:
         shared_room_id = uuid4()
         token = new_token()
         now = datetime.now(UTC)
-        async with self.database.session() as session:
+        # The immediate transaction makes the count-and-create invariant safe across concurrent
+        # processes sharing this local SQLite database.
+        async with self.database.immediate_session() as session:
             count = await session.scalar(select(func.count()).select_from(HouseholdRow))
             if count:
                 raise HouseholdError(
@@ -54,6 +56,7 @@ class HouseholdSetupService:
                     created_at=now,
                 )
             )
+            await session.flush()
             session.add(
                 RoomRow(
                     id=str(shared_room_id),
@@ -76,6 +79,7 @@ class HouseholdSetupService:
                     enabled=True,
                 )
             )
+            await session.flush()
             session.add(
                 AuthTokenRow(
                     id=str(uuid4()),

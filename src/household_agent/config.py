@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     environment: str = "development"
     deployment_profile: Literal["local", "container", "home_assistant_addon"] = "local"
     database_url: str = "sqlite+aiosqlite:///./household-agent.db"
+    database_auto_migrate: bool = True
     bind_host: str = "127.0.0.1"
     bind_port: int = Field(default=8787, ge=1, le=65535)
     allow_lan_bind: bool = False

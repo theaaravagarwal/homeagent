@@ -41,6 +41,11 @@ history; and the master encryption key.
   says strong isolation is false; only built-ins and reviewed declarative HTTP connectors execute.
 - **Database theft:** encrypted blobs remain protected by the local key, but ordinary simulated
   content and metadata are plaintext SQLite.
+- **Backup theft/corruption:** complete backups are AES-GCM authenticated and reveal only bounded
+  operational header metadata. Restore rejects tampering, a wrong key, and overwrites. Theft of
+  both the backup and master key exposes its contents; key loss makes recovery impossible.
+- **Concurrent authority races:** foreign keys and `BEGIN IMMEDIATE` serialize bootstrap and audit
+  chaining across processes. SQLite remains intentionally scoped to one household appliance.
 - **Audit mutation:** the previous-hash chain detects ordinary edits but cannot resist a privileged
   attacker who rewrites the database and chain.
 - **Network exposure:** localhost is mandatory in the local profile. Wildcard bind requires an
@@ -55,6 +60,8 @@ history; and the master encryption key.
 - Connector egress is enforced at the application manifest level, not by a network namespace.
 - Rate limiting is in-process and resets on restart.
 - SQLite and hash chaining are not high-concurrency/high-assurance infrastructure.
+- Backup encryption has no independent recovery key, escrow, rotation workflow, or hardware-backed
+  protection in this pass.
 
 ## Residual risk
 

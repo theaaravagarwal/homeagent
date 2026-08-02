@@ -54,6 +54,34 @@ Every executable action follows:
 - [x] Formatting, lint, strict mypy, coverage, A–H demo, packaging, build, and live health checks
 - [x] Final progress/completion audit
 
+## Active pre-hardware hardening continuation
+
+The initial vertical slice above is complete, but software-only hardening continues before any Pi
+or microphone arrives. Current checklist:
+
+- [x] Establish a real Git baseline and preserve an auditable starting commit.
+- [x] Enable SQLite foreign keys/WAL/busy timeout and serialize concurrent root bootstrap and audit
+  chain appends across processes.
+- [x] Replace the metadata-driven bootstrap revision with an explicit immutable Alembic migration;
+  package it and enforce startup migration policy.
+- [x] Verify restart persistence and ORM/migration drift.
+- [x] Implement authenticated encrypted online backup and restore-to-new-file, plus operator CLI
+  and tamper/wrong-key/overwrite tests.
+- [x] Add local quality gates and a GitHub Actions definition including wheel and ARM64 image builds.
+- [ ] Harden session/token issuance, expiry, revocation, trusted-device proof, API authorization,
+  WebSocket lifecycle, and multi-process rate-limit limitations.
+- [ ] Add repeatable Ollama model evaluation, resource grounding, and bounded routing using the
+  already-downloaded local models without making tests depend on Ollama.
+- [ ] Complete Home Assistant REST/event behavior against a stateful protocol fake, including
+  reconnect/resubscribe and entity-registry reconciliation.
+- [ ] Add bounded WAV-to-voice-turn contracts, deterministic offline provider fakes, and safe
+  speaker-profile export/deletion/re-enrollment lifecycle without adding ML to the base install.
+- [ ] Mature fake OAuth provider lifecycle and reviewed custom-integration lifecycle while keeping
+  executable MCP disabled without strong isolation.
+- [ ] Add master-key rotation, retention/erasure jobs, privacy-safe metrics, hardened appliance
+  profiles, and repeatable ARM64 emulation gates.
+- [ ] Re-run clean-install, complete validation, secret/log inspection, and documentation audit.
+
 ## Dependencies
 
 Runtime dependencies are FastAPI, Pydantic v2/settings, SQLAlchemy 2, aiosqlite, Alembic, httpx,

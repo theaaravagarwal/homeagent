@@ -11,6 +11,8 @@ def main() -> None:
         Path("deploy/home-assistant-app/config.yaml"),
         Path("deploy/home-assistant-app/Dockerfile"),
         Path("deploy/home-assistant-app/rootfs/etc/services.d/household-agent/run"),
+        Path("migrations/env.py"),
+        Path("migrations/versions/0001_initial_initial_schema.py"),
         Path("src/household_agent/models/__init__.py"),
         Path("src/household_agent/models/gateway.py"),
     ]
@@ -20,6 +22,11 @@ def main() -> None:
     dockerfile = Path("Dockerfile").read_text(encoding="utf-8")
     if "USER household-agent" not in dockerfile or "HEALTHCHECK" not in dockerfile:
         raise SystemExit("runtime container lacks non-root user or health check")
+    if "COPY migrations ./migrations" not in dockerfile:
+        raise SystemExit("runtime container would omit packaged database migrations")
+    service = Path("deploy/systemd/household-agent.service").read_text(encoding="utf-8")
+    if "StateDirectory=household-agent" not in service:
+        raise SystemExit("systemd unit does not provision a writable state directory")
     ignores = Path(".gitignore").read_text(encoding="utf-8").splitlines()
     if "models/" in ignores:
         raise SystemExit("bare models/ ignore would omit the Python model-gateway package")

@@ -80,6 +80,10 @@ class DemoSeeder:
                     created_at=now,
                 )
             )
+            # Flush dependency layers explicitly. SQLite foreign-key enforcement is enabled in
+            # production and tests, and ORM insertion order must not be relied on without mapped
+            # relationships.
+            await session.flush()
             room_specs = [
                 ("living_room", "Living Room", None, True),
                 ("kitchen", "Kitchen", None, True),
@@ -100,6 +104,7 @@ class DemoSeeder:
                         shared=shared,
                     )
                 )
+            await session.flush()
             users = [
                 (
                     "root",
@@ -133,6 +138,7 @@ class DemoSeeder:
                         enabled=True,
                     )
                 )
+            await session.flush()
             for spec in self._device_specs(now):
                 session.add(spec)
             session.add(

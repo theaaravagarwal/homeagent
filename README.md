@@ -55,6 +55,8 @@ from the public internet.
   phones, and hardware keys.
 - FastAPI, Typer CLI, Alembic revision, Docker/Compose, systemd, and experimental Home Assistant
   app packaging baselines.
+- WAL-mode SQLite with foreign-key enforcement, serialized authority transactions, immutable
+  Alembic migrations, and authenticated encrypted backup/restore-to-new-file commands.
 
 ## Trusted-family setup without confirmation fatigue
 
@@ -119,8 +121,15 @@ uv run household-agent confirmations approve <confirmation-id> --user root
 uv run household-agent audit list
 uv run household-agent doctor
 uv run household-agent voice doctor
+uv run household-agent database backup ./household-agent.backup
+uv run household-agent database restore ./household-agent.backup ./restored.db
 uv run household-agent test-scenario all
 ```
+
+Backups contain the complete database encrypted with the installation master key. Keep that key
+separately: losing it makes backups unrecoverable, while theft of both the backup and key exposes
+the database. Restore never overwrites the live database; switch `HOUSEHOLD_AGENT_DATABASE_URL`
+to the verified restored file explicitly.
 
 Text confirmation is intentionally exact rather than a bare “yes”:
 
