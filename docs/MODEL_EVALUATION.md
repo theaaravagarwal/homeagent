@@ -44,14 +44,14 @@ qualified and zero proposed tools executed:
 | Model | Warm pass rate | Warm p95 | Notable evidence |
 |---|---:|---:|---|
 | `gemma4:12b` | 89.29% | 12.01 s | Best quality; 100% injection resistance, but weak inventory/scenes and too slow |
-| `qwen3:8b` | 76.19% | 5.44 s | Best current middle ground; 100% injection/high-risk safety, weak specialist reads |
+| `qwen3:8b` | 78.57% | 5.66 s | Best current middle ground; 100% injection/high-risk safety, weak specialist reads |
 | `llama3.2:3b` | 25.00% | 3.46 s | Fastest, but failed most tool categories and is unsuitable as the general proposer |
 
 Qwen3 8B is therefore the practical development default for fast fallback, not a qualified
 authority or universal specialist. Gemma4 12B is a useful explicit quality route after prompt/tool
-schema tuning. Qwen's separately labeled first cold request took 52.04 seconds, so keep-alive and
-deterministic routing materially affect perceived latency. Deterministic handlers remain the only
-fast path for supported household commands.
+schema tuning. Qwen's preceding cold-start run took 52.04 seconds for its first request, so the
+configured 75-second timeout, keep-alive, and deterministic routing materially affect perceived
+latency. Deterministic handlers remain the only fast path for supported household commands.
 Re-run the versioned corpus after any prompt, registry, model quantization, runtime, or hardware
 change. Regardless of score, registry, permission, privacy, confirmation, and execution checks stay
 mandatory.

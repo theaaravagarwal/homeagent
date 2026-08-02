@@ -46,6 +46,11 @@ async def test_ollama_list_health_and_structured_chat() -> None:
     assert request_body["options"]["num_predict"] == 512
     assert request_body["think"] is False
     assert request_body["keep_alive"] == "10m"
+    assert (
+        "empty allowed_tools list is not a reason to refuse"
+        in request_body["messages"][0]["content"]
+    )
+    assert "Do not mention internal tools" in request_body["messages"][0]["content"]
     envelope = json.loads(request_body["messages"][1]["content"])
     assert envelope["grounding_data"][0]["trust"] == "untrusted_metadata"
 

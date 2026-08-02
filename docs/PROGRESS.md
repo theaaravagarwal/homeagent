@@ -79,31 +79,35 @@ flows; public deployment; multi-home/high availability.
 ## Exact verification results (2026-08-02)
 
 - Python 3.12.13 on WSL2 x86_64; base A-H process peak RSS 96.93 MiB (not ARM evidence).
-- Private GitHub Actions run `30771292629` at commit `fc4c47c` completed successfully: quality,
+- Private GitHub Actions run `30771781408` at commit `fd9615d` completed successfully: quality,
   AMD64 image build plus real `/health` startup smoke, and QEMU/Buildx ARM64 construction all passed.
 - CI formatting/lint/type results: 139 files formatted; Ruff clean; strict mypy clean across 83
   source files.
-- Final local tests: 215 passed with one upstream warning in 53.11 seconds; branch-aware total
+- Final local tests: 215 passed with one upstream warning in 46.54 seconds; branch-aware total
   coverage 87.20%, above the configured 85% gate. Policy is 98%, privacy routing 95%, confirmation
   and closed registry paths are fully covered/skipped as complete, and the generic closed-schema
-  validator is 99%. The latest pushed CI run had 196 tests/86.47% before the final focused tests.
+  validator is 99%. The matching pushed CI run reported 215 tests and 87.21% coverage.
 - Migration: `0004_passkey_step_up (head)` and `No new upgrade operations detected`.
 - Packaging validation found all 13 required files; wheel and source distribution built. The wheel
   installed into a fresh Python 3.12 environment, migrated a fresh database to `0004`, and its
   packaged `doctor` reported database/simulator/fake-model readiness without voice or HA extras.
 - `scripts/verify_backend.py`: Scenarios A-H all passed; audit chain valid with 49 events; simulator
   and fake model ready.
-- `household-agent soak --requests 20 --concurrency 4`: passed in 19.03 seconds, including restart,
-  concurrency, exact idempotency, confirmation replay rejection, rate-limit bound, migration
-  readiness, and a valid 978-event local audit chain.
+- Maximum bounded isolated soak (`--requests 200 --concurrency 20`): passed in 4.00 seconds,
+  including restart, concurrency, exact idempotency, confirmation replay rejection, rate-limit
+  bound, migration readiness, and a valid 1,225-event temporary audit chain.
 - Live server: loopback and `http://10.0.0.65:8787/health` returned HTTP 200; OpenAPI has 55 paths,
   including six passkey paths; the localhost diagnostic returned HTTP 200. The browser CLI required
   by the optional verification skill is not installed, so visual verification remains manual.
 - SpeechBrain ECAPA with the official 3.261-second example: 192-dimensional unit-normalized output;
   cached first inference 1.784-1.865 seconds, warm 0.108-0.132 seconds, roughly 793-805 MiB peak RSS.
 - Proposal-only 84-case warm runs, zero tools executed: Gemma4 12B 89.29%/12.01-second p95;
-  Qwen3 8B 76.19%/5.44-second p95 and 52.04-second cold first request; Llama 3.2 3B
+  final-prompt Qwen3 8B 78.57%/5.66-second p95 (a preceding run's cold first request was 52.04
+  seconds); Llama 3.2 3B
   25.00%/3.46-second p95. No model met all qualification thresholds.
+- The configured app path detected `qwen3:8b` in Ollama and completed a harmless general request
+  with `processed_by=ollama`, `status=no_action`, a direct useful answer, and no tool call. The model
+  default is now Qwen3 8B with a 75-second cold-load timeout; deterministic commands do not wait.
 - Docker 29.1.3 client is installed locally, but daemon, Compose, and Buildx are unavailable. CI
   supplies image evidence; the live synthetic Home Assistant lab awaits the daemon and local owner
   token.

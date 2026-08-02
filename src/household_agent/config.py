@@ -34,9 +34,9 @@ class Settings(BaseSettings):
     demo_mode: bool = True
     test_mode: bool = False
     model_provider: str = "ollama"
-    model_name: str = "qwen3:4b"
+    model_name: str = "qwen3:8b"
     ollama_url: str = "http://127.0.0.1:11434"
-    model_timeout_seconds: float = Field(default=20.0, gt=0, le=300)
+    model_timeout_seconds: float = Field(default=75.0, gt=0, le=300)
     model_max_output_tokens: int = Field(default=512, ge=32, le=8192)
     ollama_keep_alive: str = "10m"
     ollama_thinking: bool = False
