@@ -103,6 +103,33 @@ async def test_declarative_http_fixed_request_and_redacted_untrusted_result() ->
         await connector.close()
 
 
+async def test_declarative_http_health_is_opt_in_and_reports_safe_status() -> None:
+    _, manifest = http_manifests()
+    manifest = manifest.model_copy(update={"health_path": "/health"})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url == httpx.URL("http://localhost:9876/health")
+        return httpx.Response(503)
+
+    connector = DeclarativeHttpConnector(
+        manifest, FixtureSecrets(), transport=httpx.MockTransport(handler)
+    )
+    try:
+        assert await connector.health() == {"status": "degraded", "http_status": 503}
+    finally:
+        await connector.close()
+
+    class MissingSecrets(SecretProvider):
+        def get(self, reference: str) -> str:
+            raise KeyError(reference)
+
+    missing_secret = DeclarativeHttpConnector(manifest, MissingSecrets())
+    try:
+        assert await missing_secret.health() == {"status": "missing_secret"}
+    finally:
+        await missing_secret.close()
+
+
 async def test_extension_review_enable_and_manifest_binding(backend: SeededBackend) -> None:
     root = await backend.container.identity.demo_actor("root")
     skill, connector = http_manifests()
@@ -132,6 +159,37 @@ async def test_extension_review_enable_and_manifest_binding(backend: SeededBacke
     with pytest.raises(HouseholdError) as forbidden:
         await backend.container.extensions.install_http_for_review(guest, skill, connector)
     assert forbidden.value.code is ErrorCode.AUTHORIZATION
+
+
+async def test_extension_diagnostics_validate_manifests_without_network_probes(
+    backend: SeededBackend,
+) -> None:
+    root = await backend.container.identity.demo_actor("root")
+    skill, connector = http_manifests()
+    integration_id = await backend.container.extensions.install_http_for_review(
+        root, skill, connector
+    )
+    await backend.container.extensions.review_and_enable(root, integration_id)
+
+    diagnostics = await backend.container.extensions.diagnostics(DEMO_HOUSEHOLD_ID)
+
+    assert diagnostics == [
+        {
+            "id": str(integration_id),
+            "name": skill.name,
+            "enabled": True,
+            "schema_digest": skill.digest(),
+            "manifest": "valid",
+            "runtime": {"status": "loaded", "network_probe": "not_run"},
+        }
+    ]
+    async with backend.container.database.session() as session:
+        row = await session.get(IntegrationRow, str(integration_id))
+        assert row is not None
+        row.schema_digest = "0" * 64
+    tampered = await backend.container.extensions.diagnostics(DEMO_HOUSEHOLD_ID)
+    assert tampered[0]["manifest"] == "tampered"
+    assert tampered[0]["runtime"] == {"status": "loaded", "network_probe": "not_run"}
 
 
 async def test_reviewed_custom_skill_executes_only_through_policy_pipeline(
@@ -317,6 +375,21 @@ def test_http_and_oauth_manifests_reject_untrusted_origins() -> None:
         )
     with pytest.raises(ValueError):
         HttpOperation(name="read", method="GET", path="/../secrets")
+    with pytest.raises(ValueError):
+        HttpOperation(name="read", method="GET", path="/%2e%2e/secrets")
+    with pytest.raises(ValueError):
+        HttpConnectorManifest(
+            id="bad_base_path",
+            base_url="https://example.com/api",
+            operations=[HttpOperation(name="read", method="GET", path="/x")],
+        )
+    with pytest.raises(ValueError):
+        HttpConnectorManifest(
+            id="bad_health_path",
+            base_url="https://example.com",
+            health_path="/%2e%2e/status",
+            operations=[HttpOperation(name="read", method="GET", path="/x")],
+        )
     with pytest.raises(ValueError):
         OAuthProviderManifest(
             id="bad_oauth",

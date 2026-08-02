@@ -41,7 +41,7 @@ class ExtensionManager:
     ) -> UUID:
         if not actor.is_root:
             raise AuthorizationError("only the household root may install custom integrations")
-        self._validate_pair(skill, connector)
+        self.validate_http_manifest(skill, connector)
         digest = skill.digest()
         integration_id = uuid4()
         async with self.database.session() as session:
@@ -93,7 +93,7 @@ class ExtensionManager:
                     ErrorCode.CONFLICT, "custom integration is already enabled", status_code=409
                 )
             skill, connector = self._parse(row.config)
-            self._validate_pair(skill, connector)
+            self.validate_http_manifest(skill, connector)
             if row.schema_digest != skill.digest():
                 raise HouseholdError(
                     ErrorCode.CONFLICT, "skill manifest changed after installation", status_code=409
@@ -159,7 +159,7 @@ class ExtensionManager:
         for row in rows:
             try:
                 skill, connector = self._parse(row.config)
-                self._validate_pair(skill, connector)
+                self.validate_http_manifest(skill, connector)
                 if row.schema_digest != skill.digest():
                     raise ValueError("persisted schema digest mismatch")
             except (KeyError, TypeError, ValueError):
@@ -210,6 +210,51 @@ class ExtensionManager:
             )
         return output
 
+    async def diagnostics(self, household_id: UUID) -> list[dict[str, Any]]:
+        """Return offline-safe persisted manifest and runtime diagnostics.
+
+        Unlike ``health``, this method never asks a connector to contact its origin.  It is
+        suitable for operator commands and startup troubleshooting where an external service
+        must not be contacted merely to inspect local configuration.
+        """
+        async with self.database.session() as session:
+            result = await session.execute(
+                select(IntegrationRow).where(
+                    IntegrationRow.household_id == str(household_id),
+                    IntegrationRow.kind == "declarative_http",
+                )
+            )
+            rows = result.scalars().all()
+        output: list[dict[str, Any]] = []
+        for row in rows:
+            manifest_status = "valid"
+            try:
+                skill, connector = self._parse(row.config)
+                self.validate_http_manifest(skill, connector)
+                if row.schema_digest != skill.digest():
+                    manifest_status = "tampered"
+            except (KeyError, TypeError, ValueError):
+                skill = None
+                manifest_status = "invalid"
+            runtime = (
+                "loaded"
+                if skill is not None and row.enabled and self.skills.can_execute(skill.id)
+                else "not_loaded"
+                if row.enabled
+                else "disabled"
+            )
+            output.append(
+                {
+                    "id": row.id,
+                    "name": row.name,
+                    "enabled": row.enabled,
+                    "schema_digest": row.schema_digest,
+                    "manifest": manifest_status,
+                    "runtime": {"status": runtime, "network_probe": "not_run"},
+                }
+            )
+        return output
+
     async def close(self) -> None:
         for skill_id, connector in tuple(self._connectors.items()):
             await connector.close()
@@ -224,7 +269,8 @@ class ExtensionManager:
         )
 
     @staticmethod
-    def _validate_pair(skill: SkillManifest, connector: HttpConnectorManifest) -> None:
+    def validate_http_manifest(skill: SkillManifest, connector: HttpConnectorManifest) -> None:
+        """Validate a reviewed custom HTTP manifest pair without executing it."""
         if skill.id != connector.id:
             raise ValueError("skill and connector IDs must match")
         if skill.built_in:

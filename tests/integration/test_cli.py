@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 
 from household_agent.cli.app import app
 from household_agent.config import clear_settings_cache
+from household_agent.integrations.extensions.manager import ExtensionManager
 from household_agent.persistence.version import SCHEMA_REVISION
 
 runner = CliRunner()
@@ -98,6 +99,22 @@ def test_cli_setup_and_error_paths(cli_environment: Path) -> None:
     assert duplicate.exit_code == 1
     unknown_device = runner.invoke(app, ["devices", "state", "missing"])
     assert unknown_device.exit_code != 0
+
+
+def test_doctor_does_not_probe_custom_integration_origins(
+    cli_environment: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seeded = runner.invoke(app, ["demo", "seed", "--reset"])
+    assert seeded.exit_code == 0, seeded.output
+
+    async def unexpected_network_probe(self: ExtensionManager, household_id: object) -> object:
+        del self, household_id
+        raise AssertionError("doctor must not invoke connector health probes")
+
+    monkeypatch.setattr(ExtensionManager, "health", unexpected_network_probe)
+    doctor = runner.invoke(app, ["doctor"])
+    assert doctor.exit_code == 0, doctor.output
+    assert '"network_probe": "not_run"' not in doctor.output
 
 
 def test_cli_encrypted_backup_and_restore(cli_environment: Path, tmp_path: Path) -> None:

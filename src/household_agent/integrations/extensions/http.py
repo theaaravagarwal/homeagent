@@ -30,7 +30,9 @@ class HttpOperation(BaseModel):
     @field_validator("path")
     @classmethod
     def fixed_safe_path(cls, value: str) -> str:
-        if ".." in value or "//" in value or "{" in value or "}" in value:
+        # Percent-encoded segments are deliberately rejected rather than decoded.  Different
+        # upstreams normalize them differently, which would undermine review of a fixed path.
+        if ".." in value or "//" in value or "%" in value or "{" in value or "}" in value:
             raise ValueError("operation path must be fixed and traversal-free")
         return value
 
@@ -62,12 +64,20 @@ class HttpConnectorManifest(BaseModel):
             pass
         if parsed.scheme != "https" and not local:
             raise ValueError("non-loopback custom HTTP integrations must use HTTPS")
-        if parsed.username or parsed.password or parsed.query or parsed.fragment:
-            raise ValueError("base URL cannot contain credentials, query, or fragment")
+        if (
+            parsed.username
+            or parsed.password
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("base URL must contain only a credential-free origin")
         names = [operation.name for operation in self.operations]
         if len(names) != len(set(names)):
             raise ValueError("HTTP operation names must be unique")
-        if self.health_path and (".." in self.health_path or "//" in self.health_path):
+        if self.health_path and (
+            ".." in self.health_path or "//" in self.health_path or "%" in self.health_path
+        ):
             raise ValueError("health path must be traversal-free")
         return self
 

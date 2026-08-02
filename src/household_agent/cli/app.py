@@ -395,7 +395,9 @@ def doctor() -> None:
                         )
                     )
                     integrations = result.scalars().all()
-                custom = await container.extensions.health(household_id)
+                # Doctor must be safe to run during an outage: validate persisted custom
+                # integration manifests without sending any connector health probes.
+                custom = await container.extensions.diagnostics(household_id)
                 custom_ids = {item["id"] for item in custom}
                 report["integrations"] = [
                     {
