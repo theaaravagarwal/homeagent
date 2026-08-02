@@ -43,19 +43,54 @@ jobs:
           /tmp/household-agent-wheel/bin/pip install --disable-pip-version-check dist/*.whl
           /tmp/household-agent-wheel/bin/household-agent --help
 
-  arm64-image:
+  container-image:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: amd64
+            platform: linux/amd64
+            load: true
+            smoke_test: true
+          - architecture: arm64
+            platform: linux/arm64
+            load: false
+            smoke_test: false
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
-      - name: Build ARM64 control-plane image
+      - name: Build ${{ matrix.architecture }} control-plane image
         uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/arm64
+          platforms: ${{ matrix.platform }}
           push: false
-          tags: household-agent:ci-arm64
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          load: ${{ matrix.load }}
+          tags: household-agent:ci-${{ matrix.architecture }}
+          cache-from: type=gha,scope=container-${{ matrix.architecture }}
+          cache-to: type=gha,mode=max,scope=container-${{ matrix.architecture }}
+      - name: Smoke-test local startup health
+        if: matrix.smoke_test
+        run: |
+          container_id="$(docker run --detach --rm \
+            --publish 127.0.0.1:18787:8787 \
+            --env HOUSEHOLD_AGENT_MODEL_PROVIDER=fake \
+            --env HOUSEHOLD_AGENT_TEST_MODE=true \
+            --env HOUSEHOLD_AGENT_LOG_JSON=false \
+            household-agent:ci-amd64)"
+          cleanup() {
+            docker logs "$container_id" || true
+            docker stop "$container_id" || true
+          }
+          trap cleanup EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --show-error http://127.0.0.1:18787/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "container health endpoint did not become ready" >&2
+          exit 1

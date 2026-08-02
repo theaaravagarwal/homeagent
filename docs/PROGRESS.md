@@ -25,8 +25,8 @@ typed tool invocation, local simulations, and Scenarios A–H. It contains no pr
   explicit immutable Alembic migration, migration drift/restart tests, and startup fail-closed mode.
 - Authenticated encrypted online SQLite backup and restore-to-new-file with CLI and corruption,
   wrong-key, overwrite, permissions, migration, and restored-data checks.
-- GitHub Actions definition for quality/wheel gates and ARM64 image construction. The workflow is
-  committed configuration; it has not yet run on a GitHub-hosted runner.
+- GitHub Actions quality/wheel gates, reproducible `linux/amd64` and `linux/arm64` image
+  construction, and an AMD64 container startup-health smoke test.
 - Scoped expiring tokens, revocable/private sessions, device-bound trusted assurance, migration of
   legacy credentials, self/root session administration, and once-only non-cacheable issuance.
 - WebSocket header/first-frame authentication with URL-token rejection, bounded chunked request
@@ -96,6 +96,9 @@ flows; public deployment; multi-home/high availability.
 - Audit-content inspection: 49 audit rows; zero matches for seeded email/injection text, fixture
   connector credential, password/token field names, or once-shown root-token labels.
 - Frontend inspection: no `package.json`, Next.js/Vite configuration, or frontend build tree.
-- Docker/ARM64 image build was not run locally because no usable Docker daemon was verified. The
-  new CI job defines QEMU/buildx ARM64 construction; static packaging and clean-wheel execution
-  passed locally.
+- Docker client evidence on this WSL2 host: Docker 29.1.3 client (`amd64`) is installed, but the
+  daemon socket and Buildx plugin are unavailable, so no local image build or startup was possible.
+  The private GitHub Actions run `30769993308` at commit `83295e8` completed successfully on
+  2026-08-02: its quality job and QEMU/Buildx ARM64 image build both passed. It predates the
+  current AMD64 image/startup-health matrix and therefore is evidence only for the prior ARM64
+  build configuration; the updated workflow must run before it becomes evidence for the new gate.
