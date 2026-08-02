@@ -120,6 +120,20 @@ header. Register with a trusted root token, create a Level-4 pending action, the
 exact confirmation UUID and action hash. WebAuthn permits loopback HTTP for development; do not use
 the LAN IP as the RP origin.
 
+An opt-in isolated browser proof is also available. It uses actual Chromium WebAuthn APIs with a
+CDP virtual authenticator, a temporary database/key directory, and in-memory disposable tokens:
+
+```bash
+uv sync --extra browser-test
+uv run playwright install --with-deps chromium
+uv run --extra browser-test python scripts/verify_passkey_browser.py
+```
+
+The command reports only aggregate results and deletes its database and local key on exit. This
+proves browser serialization, secure-context handling, RP/origin binding, registration, assertion,
+exact-action execution, persisted credential state, and audit integrity. It does **not** prove a
+physical platform authenticator, biometric sensor, device-specific passkey sync, or recovery.
+
 ## Voice baseline
 
 The default encoder permits deterministic automated enrollment/recognition and stores only an

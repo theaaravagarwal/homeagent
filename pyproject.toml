@@ -28,6 +28,9 @@ dependencies = [
 home-assistant = [
   "websockets>=15,<17",
 ]
+browser-test = [
+  "playwright>=1.50,<2",
+]
 voice = [
   "numpy>=2,<3",
   "soundfile>=0.13,<1",

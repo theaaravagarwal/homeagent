@@ -9,6 +9,23 @@ permissions:
   contents: read
 
 jobs:
+  browser-passkey:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen --extra browser-test
+      - name: Install test-only Chromium and runtime libraries
+        run: uv run playwright install --with-deps chromium
+      - name: Verify exact-action WebAuthn ceremony in Chromium
+        run: uv run python scripts/verify_passkey_browser.py
+
   quality:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

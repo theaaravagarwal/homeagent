@@ -63,8 +63,9 @@ typed tool invocation, local simulations, and Scenarios A–H. It contains no pr
 - Google Calendar reads have a real bounded provider boundary but no live client registration or
   consent credential was supplied; provider HTTP is tested with mocks. Microsoft remains deferred.
 - MCP imports metadata only; executable MCP has no strong sandbox and cannot run.
-- The WebAuthn server path is implemented and integration-tested; the real platform-authenticator
-  browser ceremony is waiting on operator interaction. Attestation policy/recovery remain deferred.
+- The WebAuthn server path is implemented and integration-tested, and an actual headless Chromium
+  ceremony passes with a virtual user-verified authenticator. Physical platform-authenticator,
+  attestation-policy, device-sync, and recovery behavior remain deferred.
 - Docker/systemd/Home Assistant app files are baselines, not published appliance images. ARM64 is
   build-proven in CI, not runtime- or performance-proven on a Pi.
 - Resource use was measured on WSL2 x86_64, not ARM hardware.
@@ -81,10 +82,10 @@ flows; public deployment; multi-home/high availability.
 - Python 3.12.13 on WSL2 x86_64; base A-H process peak RSS 96.93 MiB (not ARM evidence).
 - Private GitHub Actions run `30772627677` at commit `d8bcdb0` completed successfully: quality,
   AMD64 image build plus real `/health` startup smoke, and QEMU/Buildx ARM64 construction all passed.
-- CI formatting/lint/type results: 141 files formatted; Ruff clean; strict mypy clean across 83
+- Local formatting/lint/type results: 142 files formatted; Ruff clean; strict mypy clean across 83
   source files.
 - Final local tests: 241 passed with one upstream warning in 50.17 seconds; branch-aware total
-  coverage 89.65%, above the configured 85% gate. Policy is 98%, privacy routing 95%, confirmation
+  coverage 89.66%, above the configured 85% gate. Policy is 98%, privacy routing 95%, confirmation
   and closed registry paths are fully covered/skipped as complete, generic closed-schema validation
   is 99%, Google Calendar is 95%, passkey ceremony logic is 93%, custom-integration lifecycle is
   95%, and the Home Assistant REST/WebSocket adapters are 92%/94%.
@@ -99,7 +100,10 @@ flows; public deployment; multi-home/high availability.
   bound, migration readiness, and a valid 1,225-event temporary audit chain.
 - Live server: loopback and `http://10.0.0.65:8787/health` returned HTTP 200; OpenAPI has 55 paths,
   including six passkey paths; the localhost diagnostic returned HTTP 200. The browser CLI required
-  by the optional verification skill is not installed, so visual verification remains manual.
+  by the optional verification skill is not installed, so Playwright Chromium was used instead.
+- Isolated Playwright Chromium 151 WebAuthn proof with a CDP virtual authenticator: diagnostic page
+  rendered meaningful content with zero console errors; user-verified registration, exact-action
+  assertion, lock execution, credential persistence, and audit-chain verification all passed.
 - SpeechBrain ECAPA with the official 3.261-second example: 192-dimensional unit-normalized output;
   cached first inference 1.784-1.865 seconds, warm 0.108-0.132 seconds, roughly 793-805 MiB peak RSS.
 - Proposal-only 84-case warm runs, zero tools executed: Gemma4 12B 89.29%/12.01-second p95;

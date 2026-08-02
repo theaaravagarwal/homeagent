@@ -52,6 +52,8 @@ from the public internet.
 - Payload-bound, expiring, one-use confirmations and redacted hash-chained audit events.
 - Persisted WebAuthn passkey registration and exact-action confirmation step-up, with one-use,
   expiring, origin/RP/user/action-bound ceremonies and revocation.
+- Opt-in real-Chromium WebAuthn verification with a disposable virtual authenticator; physical
+  platform-authenticator and biometric behavior remain hardware-dependent.
 - Optional Home Assistant REST adapter, reviewed mapping/catalog synchronization, and reconnecting
   WebSocket state events. See [docs/HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md).
 - Reviewed declarative HTTP skills with fixed origins/paths, closed schemas, environment-held

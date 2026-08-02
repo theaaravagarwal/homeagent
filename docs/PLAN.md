@@ -93,7 +93,8 @@ or microphone arrives. Current checklist:
 - [x] Add the pinned localhost-only Home Assistant protocol lab and credential-safe live verifier.
 - [x] Add a bounded local reliability soak for concurrency, restart, idempotency, rate limiting,
   confirmation replay, migrations, and audit-chain integrity.
-- [ ] Complete live browser passkey registration/step-up ceremony (operator interaction required).
+- [x] Complete an isolated real-Chromium passkey registration/step-up ceremony using a virtual
+  user-verified authenticator; physical platform-authenticator testing remains hardware-dependent.
 - [ ] Complete live Home Assistant lab verification (local Docker daemon and owner token required).
 - [x] Run the updated AMD64 container startup-health workflow after the final push.
 
@@ -101,8 +102,10 @@ or microphone arrives. Current checklist:
 
 Runtime dependencies are FastAPI, Pydantic v2/settings, SQLAlchemy 2, aiosqlite, Alembic, httpx,
 Typer, structlog, cryptography, and Uvicorn. Development adds pytest, pytest-asyncio, pytest-cov,
-respx, Ruff, and mypy. NumPy, SoundFile, SpeechBrain, Torch, and related ML packages are isolated in
-the optional `voice` extra. The MCP SDK is intentionally absent because execution is deferred.
+respx, Ruff, and mypy. Playwright is isolated in the opt-in `browser-test` extra and browser binaries
+are never part of the application image. NumPy, SoundFile, SpeechBrain, Torch, and related ML
+packages are isolated in the optional `voice` extra. The MCP SDK is intentionally absent because
+execution is deferred.
 
 ## Risks
 
