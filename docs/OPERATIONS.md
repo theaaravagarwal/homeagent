@@ -46,12 +46,15 @@ The API exposes start/complete/list/refresh/revoke endpoints under `/api/v1/oaut
 Code state uses PKCE S256, is digested at rest, expires after ten minutes, is one-use even when token
 exchange fails, and is bound to the exact provider-manifest digest and local user. Token sets are
 AES-GCM encrypted and never returned by list/complete endpoints. The fake adapter enables offline
-tests; no Google/Microsoft client or client secret is shipped.
+tests; no Google/Microsoft client or client secret is shipped. When explicitly configured with a
+Google client ID and a completed per-user credential, the calendar boundary can make bounded,
+read-only event requests and perform one refresh/retry against fixed Google origins.
 
 These controls follow the roles of OAuth 2.0 and PKCE described in
 [RFC 6749](https://www.rfc-editor.org/rfc/rfc6749) and
-[RFC 7636](https://www.rfc-editor.org/rfc/rfc7636). A real provider adapter still needs vendor
-registration, redirect rules, refresh/revocation behavior, and provider-specific threat review.
+[RFC 7636](https://www.rfc-editor.org/rfc/rfc7636). Live Google use still needs operator-owned
+vendor registration, redirect rules, consent verification, revocation drills, and provider-specific
+threat review. Microsoft and other vendors remain interface-only.
 
 ## Custom integrations
 

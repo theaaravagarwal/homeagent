@@ -29,7 +29,11 @@ history; and the master encryption key.
   and ambiguous speakers fail closed. Level 4 always needs trusted-device assurance, including root.
 - **Stolen/replayed bearer:** only token digests are stored; issued tokens are session-bound,
   expiring, scoped, and revocable. High assurance additionally requires an active device binding.
-  There is no hardware-backed proof or passkey ceremony in this development pass.
+- **Passkey ceremony substitution/replay:** WebAuthn challenges are persisted as expiring,
+  one-use rows and bound to RP ID, exact origin, household, user, operation, confirmation ID, and
+  immutable action hash. Successful step-up creates only a transient elevated actor for that exact
+  confirmation. Registered credentials can be listed and revoked with their linked device,
+  sessions, and tokens. Hardware-backed attestation policy is not yet enforced.
 - **Credential leakage through WebSocket URLs:** query tokens are rejected. Clients authenticate by
   header or bounded first frame. TLS is still mandatory for any non-loopback deployment.
 - **Home Assistant over-authority:** discovery cannot automatically register controllable devices.
@@ -76,6 +80,8 @@ history; and the master encryption key.
 - Demo CLI user impersonation is enabled in demo mode and must not be treated as authentication.
 - Demo bearer tokens have no expiry and represent trusted-device assurance for API testing.
 - The deterministic speaker encoder is predictable and not biometric-quality.
+- The optional SpeechBrain encoder is real biometric inference but remains experimental,
+  spoofable, and uncalibrated for this household or microphone hardware.
 - Voice profile exports are ciphertext authenticated to identity/provider metadata and require a
   separate caller-held 256-bit key. Logical deletion cannot erase copies in old WAL pages, backups,
   or filesystem snapshots; retention/erasure automation remains active work.
@@ -87,6 +93,8 @@ history; and the master encryption key.
 - SQLite and hash chaining are not high-concurrency/high-assurance infrastructure.
 - Backup encryption has no independent recovery key, escrow, rotation workflow, or hardware-backed
   protection in this pass.
+- The framework-free passkey page is a localhost diagnostic, not a production account-recovery,
+  enrollment, or biometric-consent experience.
 
 ## Residual risk
 

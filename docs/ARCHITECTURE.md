@@ -133,6 +133,15 @@ distributed quota. WebSockets reject URL query credentials and accept either an 
 header or a five-second first-frame authentication message. Session revocation is rechecked before
 each delivered event; a quiet already-connected socket is not proactively pushed closed yet.
 
+WebAuthn step-up is a persisted boundary beside session identity. Registration and authentication
+challenges are expiring and one-use. Confirmation authentication additionally binds the exact
+confirmation UUID and canonical action hash, and successful verification creates only a transient
+trusted actor for that execution. Models and specialist agents never receive ceremony data.
+
+The personal-integration interface defaults to simulators. The optional Google Calendar provider
+is deliberately read-only, per-user, fixed-origin, paginated, and bounded; it loads encrypted OAuth
+tokens only inside the connector and exposes normalized events to the calendar specialist.
+
 ## Deployment and Pi baseline
 
 The same package has localhost, container, and Home Assistant app profiles. The base dependency set
@@ -140,6 +149,10 @@ contains no ML framework, WebSocket client, or MCP runtime. SpeechBrain is isola
 extra and the live Home Assistant transport in the `home-assistant` extra. Docker runs non-root,
 read-only, with dropped capabilities; systemd has basic hardening. The Home Assistant app skeleton
 is explicitly experimental.
+
+An isolated, loopback-only Home Assistant protocol lab uses pinned synthetic template entities to
+exercise mapped REST calls and WebSocket reconnect behavior without physical discovery. It is an
+opt-in compatibility environment, never part of mandatory startup.
 
 The latest A–H verifier measured 107.45 MiB peak RSS on WSL2 x86_64. That supports the lightweight control-
 plane direction but is not a Raspberry Pi result. CPU, latency, thermals, SD/NVMe wear, and ARM

@@ -32,6 +32,7 @@ async def main_async(arguments: argparse.Namespace) -> int:
             model_provider="fake",
             demo_mode=True,
             test_mode=True,
+            log_level="ERROR",
             log_json=False,
         )
         container = Container(settings)

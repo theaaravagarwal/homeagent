@@ -41,12 +41,17 @@ from the public internet.
   confirmation/rejection. These work when every model is down.
 - Roles, resource ownership, explicit grants, configurable safety profiles, and per-tool rules.
 - Calendar, email, order, memory, chore, and routine simulators with seeded local data.
+- A bounded, read-only Google Calendar provider boundary with per-user encrypted OAuth tokens,
+  fixed Google origins, pagination limits, one refresh/retry, and fully mocked contract tests.
 - Fake model and local Ollama gateway with structured output, bounded specialist tools, timeouts,
   and no cloud fallback.
 - Encrypted automatic speaker-profile baseline with unknown/ambiguous handling. The built-in
-  deterministic encoder is a test fixture, not biometric-quality recognition. Bounded WAV turns
-  and encrypted profile portability are described in [docs/VOICE.md](docs/VOICE.md).
+  deterministic encoder is a test fixture; a real reviewed SpeechBrain ECAPA encoder is available
+  as an optional extra. Bounded WAV turns, measurements, and encrypted profile portability are
+  described in [docs/VOICE.md](docs/VOICE.md).
 - Payload-bound, expiring, one-use confirmations and redacted hash-chained audit events.
+- Persisted WebAuthn passkey registration and exact-action confirmation step-up, with one-use,
+  expiring, origin/RP/user/action-bound ceremonies and revocation.
 - Optional Home Assistant REST adapter, reviewed mapping/catalog synchronization, and reconnecting
   WebSocket state events. See [docs/HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md).
 - Reviewed declarative HTTP skills with fixed origins/paths, closed schemas, environment-held
@@ -63,6 +68,8 @@ from the public internet.
   lifecycles, and bounded privacy-safe process metrics. See [docs/OPERATIONS.md](docs/OPERATIONS.md).
 - Device-bound high-assurance credentials, scoped expiring tokens, revocable sessions, private
   session visibility, bounded request/rate-limit memory, and non-URL WebSocket authentication.
+- A localhost-only Home Assistant 2026.7.4 protocol lab, proposal-only 84-case local-model
+  evaluator, and bounded restart/concurrency/idempotency soak command.
 
 ## Trusted-family setup without confirmation fatigue
 
@@ -126,6 +133,7 @@ uv run household-agent confirmations list
 uv run household-agent confirmations approve <confirmation-id> --user root
 uv run household-agent audit list
 uv run household-agent doctor
+uv run household-agent soak --requests 20 --concurrency 4
 uv run household-agent voice doctor
 uv run household-agent database backup ./household-agent.backup
 uv run household-agent database restore ./household-agent.backup ./restored.db
@@ -161,6 +169,7 @@ uv run pytest --cov=src/household_agent --cov-report=term-missing
 uv run python scripts/verify_backend.py
 uv run python scripts/validate_packaging.py
 uv run python scripts/measure_resources.py
+uv run python scripts/evaluate_models.py --model qwen3:8b
 uv build
 ```
 

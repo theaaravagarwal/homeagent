@@ -62,6 +62,21 @@ architecture; they are not claims that deferred physical/provider integrations h
     backups; pruning is a separate future ceremony because premature removal is destructive.
 20. **Operational metrics avoid identity dimensions.** Route templates and status classes provide
     useful latency/error evidence without household, user, session, concrete path ID, or text labels.
+21. **Passkeys provide action-scoped step-up, not blanket login authority.** WebAuthn ceremonies
+    bind the RP ID, allowed loopback origin, actor, credential, confirmation ID, and immutable
+    action hash. Challenges are expiring and one-use; voice remains only medium assurance.
+22. **Google Calendar begins read-only and per-user.** The adapter uses the narrow events-readonly
+    scope, a fixed Google API origin, bounded pagination, and one token refresh/retry. Calendar
+    writes remain unavailable until a separate confirmation-gated provider is designed.
+23. **A real voice encoder remains optional.** The reviewed SpeechBrain ECAPA model proves the
+    contract on this x86-64 machine, but its roughly 805 MiB peak process RSS means the base package
+    cannot depend on it and ARM selection remains measurement-driven.
+24. **Home Assistant compatibility gets an isolated protocol lab.** A pinned synthetic container
+    on loopback can validate authentication, mapped REST services, WebSocket subscription, and
+    reconnect without discovering or controlling household hardware.
+25. **Model qualification is category-gated.** Qwen3 8B's 84-case run retained perfect injection
+    and high-risk no-action behavior but missed several specialist reads, so it remains an
+    unqualified fallback despite strong safety categories. Deterministic handlers stay primary.
 
 Primary references:
 
@@ -80,3 +95,9 @@ Primary references:
 - [OWASP LLM01:2025 Prompt Injection](https://genai.owasp.org/llmrisk/llm01-prompt-injection/)
 - [RFC 7636: Proof Key for Code Exchange](https://www.rfc-editor.org/rfc/rfc7636)
 - [RFC 9700: OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700.html)
+- [WebAuthn Level 3](https://www.w3.org/TR/webauthn-3/)
+- [py_webauthn registration](https://duo-labs.github.io/py_webauthn/registration.html)
+- [Google OAuth for installed apps](https://developers.google.com/identity/protocols/oauth2/native-app)
+- [Google Calendar authorization scopes](https://developers.google.com/workspace/calendar/api/auth)
+- [SpeechBrain ECAPA VoxCeleb model card](https://huggingface.co/speechbrain/spkrec-ecapa-voxceleb)
+- [Docker multi-platform builds](https://docs.docker.com/build/building/multi-platform/)

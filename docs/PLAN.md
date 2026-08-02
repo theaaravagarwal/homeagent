@@ -82,6 +82,20 @@ or microphone arrives. Current checklist:
 - [x] Add master-key rotation, retention/erasure jobs, privacy-safe metrics, hardened appliance
   profiles, and repeatable ARM64 emulation gates.
 - [x] Re-run clean-install, complete validation, secret/log inspection, and documentation audit.
+- [x] Create a private GitHub remote and verify the quality plus ARM64-build workflow.
+- [x] Expand local-model qualification to a versioned 84-case/16-category adversarial corpus and
+  run Qwen3 8B without executing proposed tools.
+- [x] Add persisted WebAuthn/passkey registration and exact-confirmation step-up with replay,
+  expiry, origin, RP, actor, and payload binding.
+- [x] Add the read-only Google Calendar provider boundary with fixed origins, encrypted per-user
+  credentials, refresh/retry, bounds, time zones, and mocked contracts.
+- [x] Activate and measure the optional reviewed SpeechBrain ECAPA speaker encoder on x86-64.
+- [x] Add the pinned localhost-only Home Assistant protocol lab and credential-safe live verifier.
+- [x] Add a bounded local reliability soak for concurrency, restart, idempotency, rate limiting,
+  confirmation replay, migrations, and audit-chain integrity.
+- [ ] Complete live browser passkey registration/step-up ceremony (operator interaction required).
+- [ ] Complete live Home Assistant lab verification (local Docker daemon and owner token required).
+- [ ] Run the updated AMD64 container startup-health workflow after the final push.
 
 ## Dependencies
 
@@ -130,12 +144,13 @@ confirmation, privacy routing, and tool validation.
 
 ## Deferred work
 
-- Production web/mobile UI and passkey/trusted-phone interaction design.
-- Live microphone capture, wake-word/STT/TTS engines, satellite enrollment, and biometric-quality
-  speaker provider selection/measurement on ARM.
+- Production web/mobile UI and consumer passkey/trusted-phone interaction design.
+- Live microphone capture, wake-word/STT/TTS engines, satellite enrollment, and real-household
+  speaker calibration/measurement on ARM.
 - Published Raspberry Pi/Home Assistant images and hardware-specific tuning.
 - Physical Matter, HomeKit, Bluetooth, Thread, lock, garage, and alarm commissioning.
-- Provider-specific OAuth and real Gmail/Microsoft/other personal integrations.
+- Real Google consent credentials and Gmail/Microsoft/other personal integrations; the bounded
+  Google Calendar read adapter is implemented and mocked without credentials.
 - Explicitly consented cloud model providers.
 - Purchases, payments, banking, and financial execution.
 - Kernel/container sandboxing for executable third-party skills and MCP execution.

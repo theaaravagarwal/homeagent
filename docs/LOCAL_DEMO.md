@@ -62,6 +62,9 @@ GET  /api/v1/integrations/health
 GET  /api/v1/hardware/onboarding
 GET  /api/v1/mcp/status
 POST /api/v1/auth/tokens
+GET  /api/v1/auth/passkeys
+POST /api/v1/auth/passkeys/registration/options
+POST /api/v1/confirmations/{id}/passkey/options
 GET  /api/v1/sessions
 DELETE /api/v1/sessions/{id}
 ```
@@ -111,6 +114,12 @@ reject <uuid> <64-character-action-hash>
 
 A bare “yes” is not accepted because it is ambiguous and replayable.
 
+For a real localhost WebAuthn step-up, open `http://localhost:8787/diagnostics/passkeys` through an
+SSH tunnel. The diagnostic keeps the bearer only in page memory and sends it in an Authorization
+header. Register with a trusted root token, create a Level-4 pending action, then approve using its
+exact confirmation UUID and action hash. WebAuthn permits loopback HTTP for development; do not use
+the LAN IP as the RP origin.
+
 ## Voice baseline
 
 The default encoder permits deterministic automated enrollment/recognition and stores only an
@@ -120,12 +129,27 @@ AES-GCM-encrypted embedding. Raw samples are not retained. It is explicitly not 
 uv run household-agent voice doctor
 uv run household-agent voice inspect-wav ./sample.wav
 uv run household-agent voice identify-wav ./sample.wav
-uv sync --extra voice
+uv sync --extra dev --extra voice
+uv run python scripts/benchmark_speaker.py ./sample.wav
 ```
 
-The optional SpeechBrain adapter currently reports configuration readiness; final provider/model
-selection awaits ARM measurements and real microphones. Encrypted profile export/import endpoints
-use a separately generated 32-byte key and are documented in `docs/VOICE.md`.
+The optional SpeechBrain adapter runs the fixed reviewed ECAPA model and has been smoke-tested on
+x86-64. Final thresholds, provider placement, and ARM suitability still await real microphones and
+hardware. Encrypted profile export/import endpoints use a separately generated 32-byte key and are
+documented in `docs/VOICE.md`.
+
+## Reliability and provider labs
+
+```bash
+uv run household-agent soak --requests 20 --concurrency 4
+uv run python scripts/evaluate_models.py --model qwen3:8b
+docker compose -f deploy/home-assistant-lab/compose.yaml up -d
+```
+
+The soak is simulator-only and aggregate/redacted. The model evaluator executes zero proposed
+tools. The Home Assistant lab is opt-in, binds loopback only, contains synthetic entities, and
+requires local onboarding plus a shell-only token before running
+`scripts/verify_home_assistant_lab.py`.
 
 ## Custom integration baseline
 

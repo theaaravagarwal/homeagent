@@ -41,11 +41,16 @@ door/garage action for root review, but no voice match can approve Level 4 by it
 - Provisioning a trusted-device token requires an already trusted-device actor. Root may provision
   another family member's local device, while non-root users cannot mint broader scopes.
 - Voice recognition produces medium assurance and never creates a trusted-device record.
+- A trusted actor can register a WebAuthn passkey on the localhost diagnostic/API. Passkey
+  authentication elevates only the exact pending confirmation whose ID and action hash were
+  included in the ceremony; it is not a reusable voice override.
+- Revoking a passkey also revokes its linked trusted-device record, sessions, and tokens.
 - WebSocket tokens are sent in a header or first frame, never a query string.
 
-The development setup/root credential and demo credentials are long-lived local conveniences. A
-production pairing/passkey UI and hardware-backed device proof remain deferred; operators should
-mint expiring credentials and revoke the bootstrap credential after provisioning.
+The development setup/root credential and demo credentials are long-lived local conveniences. The
+implemented passkey API and localhost diagnostic prove the server-side ceremony; production
+pairing/recovery UI and hardware-backed attestation policy remain deferred. Operators should mint
+expiring credentials and revoke the bootstrap credential after provisioning.
 
 ## Registry-owned baseline risk
 
