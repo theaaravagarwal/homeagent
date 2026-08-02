@@ -363,6 +363,8 @@ class PasskeyService:
             raise AuthenticationError("passkey assertion was rejected") from exc
         if _b64url(verified.credential_id) != passkey.credential_id or not verified.user_verified:
             raise AuthenticationError("passkey assertion did not verify this credential")
+        if passkey.sign_count > 0 and verified.new_sign_count <= passkey.sign_count:
+            raise AuthenticationError("passkey signature counter did not advance")
         now = datetime.now(UTC)
         async with self.database.immediate_session() as session:
             current = await session.get(PasskeyCredentialRow, passkey.id)

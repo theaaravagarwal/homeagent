@@ -15,9 +15,10 @@ from webauthn.helpers.structs import (
 )
 from webauthn.registration.verify_registration_response import VerifiedRegistration
 
-from household_agent.domain.enums import ActionStatus, IdentityAssurance
+from household_agent.domain.enums import ActionStatus, ConfirmationStatus, IdentityAssurance
 from household_agent.errors import AuthenticationError, HouseholdError
 from household_agent.persistence.database import (
+    ConfirmationRow,
     PasskeyChallengeRow,
     PasskeyCredentialRow,
     TrustedDeviceRow,
@@ -59,6 +60,45 @@ def authentication_verifier(**kwargs: Any) -> VerifiedAuthentication:
         credential_backed_up=False,
         user_verified=True,
     )
+
+
+def rejected_authentication_verifier(**kwargs: Any) -> VerifiedAuthentication:
+    del kwargs
+    raise ValueError("synthetic verifier rejection")
+
+
+def regressed_counter_verifier(**kwargs: Any) -> VerifiedAuthentication:
+    verified = authentication_verifier(**kwargs)
+    return replace(verified, new_sign_count=1)
+
+
+def wrong_credential_verifier(**kwargs: Any) -> VerifiedAuthentication:
+    verified = authentication_verifier(**kwargs)
+    return replace(verified, credential_id=b"different-credential")
+
+
+async def pending_security_confirmation(backend: SeededBackend) -> tuple[UUID, str]:
+    async with client_for(backend) as client:
+        proposed = await client.post(
+            "/api/v1/agent/requests",
+            headers=auth(backend, "satellite"),
+            json={"text": "Unlock the front door"},
+        )
+    assert proposed.status_code == 200
+    return UUID(proposed.json()["confirmation_id"]), proposed.json()["data"]["action_hash"]
+
+
+def assertion_payload(credential_id: str = CREDENTIAL_ID) -> dict[str, Any]:
+    return {
+        "id": credential_id,
+        "rawId": credential_id,
+        "type": "public-key",
+        "response": {
+            "clientDataJSON": "test",
+            "authenticatorData": "test",
+            "signature": "test",
+        },
+    }
 
 
 async def enroll_root_passkey(backend: SeededBackend) -> UUID:
@@ -263,3 +303,211 @@ async def test_registration_rechecks_trusted_device_revocation_at_finish(
     async with backend.container.database.session() as session:
         result = await session.execute(select(PasskeyCredentialRow))
         assert result.scalars().all() == []
+
+
+async def test_ceremony_expiry_consumption_and_identity_rp_binding_fail_closed(
+    backend: SeededBackend,
+) -> None:
+    root = await backend.container.identity.authenticate_token(backend.tokens["root"])
+    aarav = await backend.container.identity.authenticate_token(backend.tokens["aarav"])
+    service = backend.container.passkeys
+    with pytest.raises(HouseholdError, match="invalid passkey label"):
+        await service.start_registration(root, origin="http://localhost:8787", label=" ")
+
+    service.registration_verifier = lambda **_: (_ for _ in ()).throw(ValueError("synthetic"))
+    rejected = await service.start_registration(root, origin="http://localhost:8787", label="Owner")
+    with pytest.raises(AuthenticationError, match="registration response"):
+        await service.finish_registration(
+            root,
+            ceremony_id=UUID(rejected["ceremony_id"]),
+            label="Owner",
+            credential={"id": CREDENTIAL_ID},
+        )
+    with pytest.raises(AuthenticationError, match="already used"):
+        await service.finish_registration(
+            root,
+            ceremony_id=UUID(rejected["ceremony_id"]),
+            label="Owner",
+            credential={"id": CREDENTIAL_ID},
+        )
+
+    expired = await service.start_registration(root, origin="http://localhost:8787", label="Owner")
+    async with backend.container.database.session() as session:
+        row = await session.get(PasskeyChallengeRow, expired["ceremony_id"])
+        assert row is not None
+        row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    with pytest.raises(AuthenticationError, match="expired"):
+        await service.finish_registration(
+            root,
+            ceremony_id=UUID(expired["ceremony_id"]),
+            label="Owner",
+            credential={"id": CREDENTIAL_ID},
+        )
+
+    bound = await service.start_registration(root, origin="http://localhost:8787", label="Owner")
+    with pytest.raises(AuthenticationError, match="invalid"):
+        await service._claim_challenge(aarav, UUID(bound["ceremony_id"]), ceremony="registration")
+    async with backend.container.database.session() as session:
+        row = await session.get(PasskeyChallengeRow, bound["ceremony_id"])
+        assert row is not None
+        row.rp_id = "other.localhost"
+    with pytest.raises(AuthenticationError, match="invalid"):
+        await service._claim_challenge(root, UUID(bound["ceremony_id"]), ceremony="registration")
+
+
+async def test_confirmation_binding_safe_verifier_failures_and_counter_regression(
+    backend: SeededBackend,
+) -> None:
+    await enroll_root_passkey(backend)
+    root = await backend.container.identity.authenticate_token(backend.tokens["root"])
+    service = backend.container.passkeys
+    confirmation_id, action_hash = await pending_security_confirmation(backend)
+
+    with pytest.raises(HouseholdError, match="payload"):
+        await service.start_confirmation(
+            root,
+            confirmation_id,
+            action_hash="0" * 64,
+            origin="http://localhost:8787",
+        )
+
+    options = await service.start_confirmation(
+        root, confirmation_id, action_hash=action_hash, origin="http://localhost:8787"
+    )
+    with pytest.raises(AuthenticationError, match="identifier"):
+        await service.finish_confirmation(
+            root,
+            confirmation_id,
+            ceremony_id=UUID(options["ceremony_id"]),
+            action_hash=action_hash,
+            credential={"id": 7},
+        )
+
+    options = await service.start_confirmation(
+        root, confirmation_id, action_hash=action_hash, origin="http://localhost:8787"
+    )
+    with pytest.raises(AuthenticationError, match="unavailable"):
+        await service.finish_confirmation(
+            root,
+            confirmation_id,
+            ceremony_id=UUID(options["ceremony_id"]),
+            action_hash=action_hash,
+            credential=assertion_payload("not-a-registered-credential"),
+        )
+
+    options = await service.start_confirmation(
+        root, confirmation_id, action_hash=action_hash, origin="http://localhost:8787"
+    )
+    service.authentication_verifier = rejected_authentication_verifier
+    with pytest.raises(AuthenticationError, match="assertion was rejected"):
+        await service.finish_confirmation(
+            root,
+            confirmation_id,
+            ceremony_id=UUID(options["ceremony_id"]),
+            action_hash=action_hash,
+            credential=assertion_payload(),
+        )
+
+    options = await service.start_confirmation(
+        root, confirmation_id, action_hash=action_hash, origin="http://localhost:8787"
+    )
+    service.authentication_verifier = wrong_credential_verifier
+    with pytest.raises(AuthenticationError, match="did not verify"):
+        await service.finish_confirmation(
+            root,
+            confirmation_id,
+            ceremony_id=UUID(options["ceremony_id"]),
+            action_hash=action_hash,
+            credential=assertion_payload(),
+        )
+
+    options = await service.start_confirmation(
+        root, confirmation_id, action_hash=action_hash, origin="http://localhost:8787"
+    )
+    service.authentication_verifier = regressed_counter_verifier
+    with pytest.raises(AuthenticationError, match="counter did not advance"):
+        await service.finish_confirmation(
+            root,
+            confirmation_id,
+            ceremony_id=UUID(options["ceremony_id"]),
+            action_hash=action_hash,
+            credential=assertion_payload(),
+        )
+
+    options = await service.start_confirmation(
+        root, confirmation_id, action_hash=action_hash, origin="http://localhost:8787"
+    )
+    service.authentication_verifier = authentication_verifier
+    elevated = await service.finish_confirmation(
+        root,
+        confirmation_id,
+        ceremony_id=UUID(options["ceremony_id"]),
+        action_hash=action_hash,
+        credential=assertion_payload(),
+    )
+    assert elevated.assurance is IdentityAssurance.TRUSTED_DEVICE
+    assert elevated.source == "webauthn_step_up"
+
+
+async def test_passkey_lists_owner_scope_and_revocation_enforces_ownership(
+    backend: SeededBackend,
+) -> None:
+    passkey_id = await enroll_root_passkey(backend)
+    root = await backend.container.identity.authenticate_token(backend.tokens["root"])
+    aarav = await backend.container.identity.authenticate_token(backend.tokens["aarav"])
+    service = backend.container.passkeys
+    assert await service.list_credentials(aarav) == []
+    with pytest.raises(HouseholdError, match="not owned"):
+        await service.revoke(aarav, passkey_id)
+    await service.revoke(root, passkey_id)
+    async with backend.container.database.session() as session:
+        row = await session.get(PasskeyCredentialRow, str(passkey_id))
+        assert row is not None and row.revoked_at is not None
+        device = await session.get(TrustedDeviceRow, row.trusted_device_id)
+        assert device is not None and device.revoked_at is not None
+    with pytest.raises(HouseholdError, match="not found"):
+        await service.revoke(root, UUID("00000000-0000-0000-0000-000000000000"))
+
+
+async def test_confirmation_start_rejects_missing_ineligible_stale_and_unenrolled(
+    backend: SeededBackend,
+) -> None:
+    root = await backend.container.identity.authenticate_token(backend.tokens["root"])
+    aarav = await backend.container.identity.authenticate_token(backend.tokens["aarav"])
+    service = backend.container.passkeys
+    with pytest.raises(HouseholdError, match="not found"):
+        await service.start_confirmation(
+            root,
+            UUID("00000000-0000-0000-0000-000000000000"),
+            action_hash="0" * 64,
+            origin="http://localhost:8787",
+        )
+
+    confirmation_id, action_hash = await pending_security_confirmation(backend)
+    with pytest.raises(HouseholdError, match="no active passkey"):
+        await service.start_confirmation(
+            root, confirmation_id, action_hash=action_hash, origin="http://localhost:8787"
+        )
+    with pytest.raises(HouseholdError, match="eligible"):
+        await service.start_confirmation(
+            aarav, confirmation_id, action_hash=action_hash, origin="http://localhost:8787"
+        )
+
+    async with backend.container.database.session() as session:
+        row = await session.get(ConfirmationRow, str(confirmation_id))
+        assert row is not None
+        row.status = ConfirmationStatus.REJECTED.value
+    with pytest.raises(HouseholdError, match="no longer pending"):
+        await service.start_confirmation(
+            root, confirmation_id, action_hash=action_hash, origin="http://localhost:8787"
+        )
+
+    expired_id, expired_hash = await pending_security_confirmation(backend)
+    async with backend.container.database.session() as session:
+        row = await session.get(ConfirmationRow, str(expired_id))
+        assert row is not None
+        row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    with pytest.raises(HouseholdError, match="expired"):
+        await service.start_confirmation(
+            root, expired_id, action_hash=expired_hash, origin="http://localhost:8787"
+        )
