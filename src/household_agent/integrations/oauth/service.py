@@ -33,6 +33,12 @@ class OAuthProviderManifest(BaseModel):
                 raise ValueError("OAuth provider endpoints must use HTTPS except on loopback")
         return self
 
+    def digest(self) -> str:
+        canonical = json.dumps(
+            self.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+        ).encode()
+        return hashlib.sha256(canonical).hexdigest()
+
 
 class OAuthTokenSet(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -53,6 +59,13 @@ class OAuthExchangeAdapter(Protocol):
         redirect_uri: str,
     ) -> OAuthTokenSet: ...
 
+    async def refresh(
+        self,
+        manifest: OAuthProviderManifest,
+        *,
+        refresh_token: str,
+    ) -> OAuthTokenSet: ...
+
 
 class FakeOAuthAdapter:
     """Predictable test connector; token values are immediately encrypted by OAuthService."""
@@ -71,8 +84,25 @@ class FakeOAuthAdapter:
                 ErrorCode.AUTHENTICATION, "OAuth authorization code was rejected", status_code=401
             )
         return OAuthTokenSet(
-            access_token=f"demo-access-{manifest.id}",
-            refresh_token=f"demo-refresh-{manifest.id}",
+            access_token=secrets.token_urlsafe(32),
+            refresh_token=secrets.token_urlsafe(32),
+            expires_in=3600,
+            granted_scopes=manifest.scopes,
+        )
+
+    async def refresh(
+        self,
+        manifest: OAuthProviderManifest,
+        *,
+        refresh_token: str,
+    ) -> OAuthTokenSet:
+        if len(refresh_token) < 20:
+            raise HouseholdError(
+                ErrorCode.AUTHENTICATION, "OAuth refresh token was rejected", status_code=401
+            )
+        return OAuthTokenSet(
+            access_token=secrets.token_urlsafe(32),
+            refresh_token=refresh_token,
             expires_in=3600,
             granted_scopes=manifest.scopes,
         )
@@ -127,8 +157,10 @@ class OAuthService:
                     household_id=str(household_id),
                     user_id=str(user_id),
                     provider=manifest.id,
+                    manifest_digest=manifest.digest(),
                     state_digest=hashlib.sha256(state.encode()).hexdigest(),
                     encrypted_code_verifier=encrypted,
+                    key_version=self.keys.key_version,
                     redirect_uri=redirect_uri,
                     expires_at=expires_at,
                     consumed=False,
@@ -157,6 +189,8 @@ class OAuthService:
         *,
         state: str,
         code: str,
+        expected_household_id: UUID | None = None,
+        expected_user_id: UUID | None = None,
     ) -> UUID:
         state_digest = hashlib.sha256(state.encode()).hexdigest()
         async with self.database.session() as session:
@@ -164,9 +198,21 @@ class OAuthService:
                 select(OAuthStateRow).where(OAuthStateRow.state_digest == state_digest)
             )
             row = result.scalar_one_or_none()
-            if row is None or row.provider != manifest.id:
+            if (
+                row is None
+                or row.provider != manifest.id
+                or row.manifest_digest != manifest.digest()
+            ):
                 raise HouseholdError(
                     ErrorCode.AUTHENTICATION, "invalid OAuth state", status_code=401
+                )
+            if (
+                expected_household_id is not None and row.household_id != str(expected_household_id)
+            ) or (expected_user_id is not None and row.user_id != str(expected_user_id)):
+                raise HouseholdError(
+                    ErrorCode.AUTHORIZATION,
+                    "OAuth state belongs to another local identity",
+                    status_code=403,
                 )
             expires_at = (
                 row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=UTC)
@@ -183,8 +229,11 @@ class OAuthService:
             user_id = UUID(row.user_id)
             redirect_uri = row.redirect_uri
             encrypted_verifier = row.encrypted_code_verifier
+            verifier_key_version = row.key_version
         verifier = self.keys.decrypt(
-            encrypted_verifier, associated_data=f"oauth-state:{state_id}".encode()
+            encrypted_verifier,
+            associated_data=f"oauth-state:{state_id}".encode(),
+            key_version=verifier_key_version,
         ).decode()
         token_set = await self.adapter.exchange(
             manifest,
@@ -192,6 +241,7 @@ class OAuthService:
             code_verifier=verifier,
             redirect_uri=redirect_uri,
         )
+        self._validate_token_set(manifest, token_set)
         credential_id = uuid4()
         now = datetime.now(UTC)
         credential_expires_at = (
@@ -202,6 +252,18 @@ class OAuthService:
             associated_data=f"credential:{credential_id}".encode(),
         )
         async with self.database.session() as session:
+            existing = await session.execute(
+                select(CredentialRow).where(
+                    CredentialRow.household_id == str(household_id),
+                    CredentialRow.user_id == str(user_id),
+                    CredentialRow.provider == manifest.id,
+                    CredentialRow.kind == "oauth_token_set",
+                    CredentialRow.revoked_at.is_(None),
+                )
+            )
+            for old in existing.scalars().all():
+                old.revoked_at = now
+                old.updated_at = now
             session.add(
                 CredentialRow(
                     id=str(credential_id),
@@ -217,6 +279,8 @@ class OAuthService:
                     },
                     expires_at=credential_expires_at,
                     created_at=now,
+                    updated_at=now,
+                    revoked_at=None,
                 )
             )
         return credential_id
@@ -224,12 +288,145 @@ class OAuthService:
     async def load_for_connector(self, credential_id: UUID, provider: str) -> OAuthTokenSet:
         async with self.database.session() as session:
             row = await session.get(CredentialRow, str(credential_id))
-        if row is None or row.provider != provider or row.kind != "oauth_token_set":
+        if (
+            row is None
+            or row.provider != provider
+            or row.kind != "oauth_token_set"
+            or row.revoked_at is not None
+        ):
             raise NotFoundError("OAuth credential not found")
+        if row.expires_at is not None:
+            expires_at = (
+                row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=UTC)
+            )
+            if expires_at <= datetime.now(UTC):
+                raise HouseholdError(
+                    ErrorCode.AUTHENTICATION,
+                    "OAuth credential is expired and must be refreshed",
+                    status_code=401,
+                )
         plaintext = self.keys.decrypt(
-            row.encrypted_value, associated_data=f"credential:{credential_id}".encode()
+            row.encrypted_value,
+            associated_data=f"credential:{credential_id}".encode(),
+            key_version=row.key_version,
         )
         return OAuthTokenSet.model_validate(json.loads(plaintext))
+
+    async def list_credentials(self, household_id: UUID, user_id: UUID) -> list[dict[str, object]]:
+        async with self.database.session() as session:
+            result = await session.execute(
+                select(CredentialRow).where(
+                    CredentialRow.household_id == str(household_id),
+                    CredentialRow.user_id == str(user_id),
+                    CredentialRow.kind == "oauth_token_set",
+                )
+            )
+            rows = result.scalars().all()
+        return [
+            {
+                "id": row.id,
+                "provider": row.provider,
+                "granted_scopes": list(row.metadata_json.get("granted_scopes", [])),
+                "expires_at": row.expires_at.isoformat() if row.expires_at else None,
+                "revoked": row.revoked_at is not None,
+                "updated_at": row.updated_at.isoformat(),
+            }
+            for row in rows
+        ]
+
+    async def revoke(self, credential_id: UUID, household_id: UUID, user_id: UUID) -> None:
+        async with self.database.session() as session:
+            row = await session.get(CredentialRow, str(credential_id))
+            if (
+                row is None
+                or row.household_id != str(household_id)
+                or row.user_id != str(user_id)
+                or row.kind != "oauth_token_set"
+            ):
+                raise NotFoundError("OAuth credential not found")
+            if row.revoked_at is not None:
+                raise HouseholdError(
+                    ErrorCode.CONFLICT, "OAuth credential is already revoked", status_code=409
+                )
+            now = datetime.now(UTC)
+            row.revoked_at = now
+            row.updated_at = now
+
+    async def refresh(
+        self,
+        credential_id: UUID,
+        household_id: UUID,
+        user_id: UUID,
+        manifest: OAuthProviderManifest,
+    ) -> None:
+        async with self.database.session() as session:
+            row = await session.get(CredentialRow, str(credential_id))
+        if (
+            row is None
+            or row.household_id != str(household_id)
+            or row.user_id != str(user_id)
+            or row.provider != manifest.id
+            or row.kind != "oauth_token_set"
+            or row.revoked_at is not None
+        ):
+            raise NotFoundError("OAuth credential not found")
+        plaintext = self.keys.decrypt(
+            row.encrypted_value,
+            associated_data=f"credential:{credential_id}".encode(),
+            key_version=row.key_version,
+        )
+        current = OAuthTokenSet.model_validate(json.loads(plaintext))
+        if current.refresh_token is None:
+            raise HouseholdError(
+                ErrorCode.AUTHENTICATION,
+                "OAuth credential has no refresh capability",
+                status_code=401,
+            )
+        refreshed = await self.adapter.refresh(manifest, refresh_token=current.refresh_token)
+        self._validate_token_set(manifest, refreshed)
+        now = datetime.now(UTC)
+        expires_at = now + timedelta(seconds=refreshed.expires_in) if refreshed.expires_in else None
+        encrypted = self.keys.encrypt(
+            refreshed.model_dump_json().encode(),
+            associated_data=f"credential:{credential_id}".encode(),
+        )
+        async with self.database.session() as session:
+            current_row = await session.get(CredentialRow, str(credential_id))
+            if current_row is None or current_row.revoked_at is not None:
+                raise NotFoundError("OAuth credential not found")
+            current_row.encrypted_value = encrypted
+            current_row.key_version = self.keys.key_version
+            current_row.metadata_json = {
+                "token_type": refreshed.token_type,
+                "granted_scopes": list(refreshed.granted_scopes),
+            }
+            current_row.expires_at = expires_at
+            current_row.updated_at = now
+
+    async def cleanup_states(self, *, now: datetime | None = None) -> int:
+        cutoff = now or datetime.now(UTC)
+        async with self.database.session() as session:
+            result = await session.execute(select(OAuthStateRow))
+            rows = result.scalars().all()
+            expired = [
+                row
+                for row in rows
+                if row.consumed
+                or (row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=UTC))
+                <= cutoff
+            ]
+            for row in expired:
+                await session.delete(row)
+        return len(expired)
+
+    @staticmethod
+    def _validate_token_set(manifest: OAuthProviderManifest, token_set: OAuthTokenSet) -> None:
+        if not set(token_set.granted_scopes).issubset(manifest.scopes):
+            raise HouseholdError(
+                ErrorCode.AUTHORIZATION,
+                "OAuth provider granted unexpected scopes",
+                status_code=403,
+            )
 
     @staticmethod
     def _validate_redirect(value: str) -> None:

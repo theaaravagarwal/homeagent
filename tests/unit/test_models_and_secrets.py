@@ -14,7 +14,12 @@ from household_agent.models.gateway import (
     ModelResponse,
     UnavailableModelProvider,
 )
-from household_agent.security.secrets import LocalKeyProvider, hash_token, new_token
+from household_agent.security.secrets import (
+    LocalKeyProvider,
+    LocalKeyRingProvider,
+    hash_token,
+    new_token,
+)
 
 
 def test_local_key_provider_round_trip_and_binding(tmp_path: Path) -> None:
@@ -27,6 +32,22 @@ def test_local_key_provider_round_trip_and_binding(tmp_path: Path) -> None:
     assert LocalKeyProvider.from_base64(encoded).key_version == "local-v1"
     token = new_token()
     assert token not in hash_token(token)
+
+
+def test_versioned_local_key_ring_import_rotation_and_reload(tmp_path: Path) -> None:
+    legacy = tmp_path / "master.key"
+    legacy.write_text(LocalKeyProvider(b"a" * 32).to_base64(), encoding="utf-8")
+    keyring_path = tmp_path / "master-keyring.json"
+    ring = LocalKeyRingProvider.load_or_create(keyring_path, legacy_path=legacy)
+    old = ring.encrypt(b"old secret", associated_data=b"old")
+    staged = ring.stage_rotation()
+    new = ring.encrypt_with_version(b"new secret", associated_data=b"new", key_version=staged)
+    ring.activate(staged)
+    reloaded = LocalKeyRingProvider.load_or_create(keyring_path)
+    assert reloaded.key_version == staged
+    assert reloaded.decrypt(old, associated_data=b"old", key_version="local-v1") == b"old secret"
+    assert reloaded.decrypt(new, associated_data=b"new", key_version=staged) == b"new secret"
+    assert keyring_path.stat().st_mode & 0o777 == 0o600
 
 
 @pytest.mark.parametrize("kind", ["timeout", "malformed"])

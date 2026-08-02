@@ -57,6 +57,11 @@ architecture; they are not claims that deferred physical/provider integrations h
     speaker matching, and trusted-device proof are distinct contracts. Profile exports are
     re-encrypted with a caller-held key; actual biometric/provider selection awaits hardware
     measurements, and speaker output remains below trusted-device assurance.
+19. **Key rotation retains readability before pruning.** A staged version is persisted before
+    transactional record re-encryption and activated afterward. Old versions remain available for
+    backups; pruning is a separate future ceremony because premature removal is destructive.
+20. **Operational metrics avoid identity dimensions.** Route templates and status classes provide
+    useful latency/error evidence without household, user, session, concrete path ID, or text labels.
 
 Primary references:
 

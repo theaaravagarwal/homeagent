@@ -42,9 +42,27 @@ class ExtensionManager:
         if not actor.is_root:
             raise AuthorizationError("only the household root may install custom integrations")
         self._validate_pair(skill, connector)
-        digest = self.skills.install_for_review(skill)
+        digest = skill.digest()
         integration_id = uuid4()
         async with self.database.session() as session:
+            rows = list(
+                (
+                    await session.execute(
+                        select(IntegrationRow).where(
+                            IntegrationRow.household_id == str(actor.household_id),
+                            IntegrationRow.kind == "declarative_http",
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if any(self._parse(row.config)[0].id == skill.id for row in rows):
+                raise HouseholdError(
+                    ErrorCode.CONFLICT,
+                    "remove the existing custom integration before installing another version",
+                    status_code=409,
+                )
             session.add(
                 IntegrationRow(
                     id=str(integration_id),
@@ -81,11 +99,53 @@ class ExtensionManager:
                     ErrorCode.CONFLICT, "skill manifest changed after installation", status_code=409
                 )
             runtime = DeclarativeHttpConnector(connector, self.secrets, redactor=self.redactor)
+            installed = self.skills.installed_digest(skill.id)
+            if installed is None:
+                self.skills.install_for_review(skill)
+            elif installed != skill.digest():
+                raise HouseholdError(
+                    ErrorCode.CONFLICT,
+                    "loaded skill manifest differs from the reviewed integration",
+                    status_code=409,
+                )
             self.skills.enable(skill.id, runtime.execute)
             self._connectors[skill.id] = runtime
             row.enabled = True
             row.status = IntegrationStatus.READY.value
             row.reviewed_by_user_id = str(actor.user_id)
+
+    async def disable(self, actor: ActorContext, integration_id: UUID) -> None:
+        if not actor.is_root:
+            raise AuthorizationError("only the household root may disable custom integrations")
+        async with self.database.session() as session:
+            row = await session.get(IntegrationRow, str(integration_id))
+            if row is None or row.household_id != str(actor.household_id):
+                raise NotFoundError("custom integration not found")
+            if not row.enabled:
+                raise HouseholdError(
+                    ErrorCode.CONFLICT, "custom integration is already disabled", status_code=409
+                )
+            skill, _ = self._parse(row.config)
+            row.enabled = False
+            row.status = IntegrationStatus.DISABLED.value
+        runtime = self._connectors.pop(skill.id, None)
+        self.skills.disable(skill.id)
+        if runtime is not None:
+            await runtime.close()
+
+    async def uninstall(self, actor: ActorContext, integration_id: UUID) -> None:
+        if not actor.is_root:
+            raise AuthorizationError("only the household root may remove custom integrations")
+        async with self.database.session() as session:
+            row = await session.get(IntegrationRow, str(integration_id))
+            if row is None or row.household_id != str(actor.household_id):
+                raise NotFoundError("custom integration not found")
+            skill, _ = self._parse(row.config)
+            await session.delete(row)
+        runtime = self._connectors.pop(skill.id, None)
+        self.skills.uninstall(skill.id)
+        if runtime is not None:
+            await runtime.close()
 
     async def load_enabled(self) -> None:
         async with self.database.session() as session:
@@ -97,10 +157,30 @@ class ExtensionManager:
             )
             rows = result.scalars().all()
         for row in rows:
-            skill, connector = self._parse(row.config)
+            try:
+                skill, connector = self._parse(row.config)
+                self._validate_pair(skill, connector)
+                if row.schema_digest != skill.digest():
+                    raise ValueError("persisted schema digest mismatch")
+            except (KeyError, TypeError, ValueError):
+                async with self.database.session() as session:
+                    invalid = await session.get(IntegrationRow, row.id)
+                    if invalid is not None:
+                        invalid.enabled = False
+                        invalid.status = IntegrationStatus.DEGRADED.value
+                continue
             if skill.id in self._connectors:
                 continue
-            self.skills.install_for_review(skill)
+            installed = self.skills.installed_digest(skill.id)
+            if installed is None:
+                self.skills.install_for_review(skill)
+            elif installed != skill.digest():
+                async with self.database.session() as session:
+                    invalid = await session.get(IntegrationRow, row.id)
+                    if invalid is not None:
+                        invalid.enabled = False
+                        invalid.status = IntegrationStatus.DEGRADED.value
+                continue
             runtime = DeclarativeHttpConnector(connector, self.secrets, redactor=self.redactor)
             self.skills.enable(skill.id, runtime.execute)
             self._connectors[skill.id] = runtime
@@ -131,8 +211,9 @@ class ExtensionManager:
         return output
 
     async def close(self) -> None:
-        for connector in self._connectors.values():
+        for skill_id, connector in tuple(self._connectors.items()):
             await connector.close()
+            self.skills.disable(skill_id)
         self._connectors.clear()
 
     @staticmethod

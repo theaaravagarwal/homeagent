@@ -11,6 +11,7 @@ from household_agent.domain.enums import PolicyEffect, SafetyProfileName, UserRo
 from household_agent.domain.schemas import VoiceProfileExportBundle
 from household_agent.integrations.extensions.http import HttpConnectorManifest
 from household_agent.integrations.extensions.mcp import McpServerConfig
+from household_agent.integrations.oauth.service import OAuthProviderManifest
 from household_agent.skills.manifest import SkillManifest
 
 
@@ -79,6 +80,21 @@ class SafetyRuleCreate(ApiModel):
 class CustomHttpInstall(ApiModel):
     skill: SkillManifest
     connector: HttpConnectorManifest
+
+
+class OAuthStartBody(ApiModel):
+    manifest: OAuthProviderManifest
+    redirect_uri: str = Field(min_length=1, max_length=500)
+
+
+class OAuthCompleteBody(ApiModel):
+    manifest: OAuthProviderManifest
+    state: str = Field(min_length=20, max_length=200)
+    code: str = Field(min_length=1, max_length=2_000)
+
+
+class OAuthRefreshBody(ApiModel):
+    manifest: OAuthProviderManifest
 
 
 class ToolInvokeBody(ApiModel):

@@ -15,7 +15,7 @@ from sqlalchemy import select, text
 from household_agent import __version__
 from household_agent.config import get_settings
 from household_agent.container import Container
-from household_agent.domain.enums import UserRole
+from household_agent.domain.enums import AuditEventType, UserRole
 from household_agent.domain.schemas import AgentRequest, ToolInvocation
 from household_agent.errors import HouseholdError
 from household_agent.identity.service import ActorContext
@@ -138,6 +138,64 @@ def database_restore(backup: Path, target: Path) -> None:
         except BackupError as exc:
             typer.echo(f"Restore failed: {exc}", err=True)
             raise typer.Exit(1) from exc
+        finally:
+            await container.close()
+
+    asyncio.run(run())
+
+
+@database_app.command("rotate-keys")
+def database_rotate_keys(
+    backend_stopped: Annotated[
+        bool,
+        typer.Option(
+            "--backend-stopped",
+            help="Required acknowledgement that no other backend process is using this state.",
+        ),
+    ] = False,
+) -> None:
+    """Re-encrypt voice/OAuth records under a new retained local key version."""
+    if not backend_stopped:
+        typer.echo("Stop every backend process and pass --backend-stopped.", err=True)
+        raise typer.Exit(2)
+
+    async def run() -> None:
+        container = await _container()
+        try:
+            if container.key_rotation is None:
+                typer.echo("Key rotation requires the file-backed local key ring.", err=True)
+                raise typer.Exit(1)
+            result = await container.key_rotation.rotate()
+            if await _has_household(container):
+                household_id = await container.identity.default_household_id()
+                await container.audit.append(
+                    household_id,
+                    AuditEventType.CONFIG_CHANGED,
+                    detail={"key_rotation": result.model_dump(mode="json")},
+                )
+            typer.echo(json.dumps(result.model_dump(mode="json"), indent=2))
+        finally:
+            await container.close()
+
+    asyncio.run(run())
+
+
+@database_app.command("retention-run")
+def database_retention_run() -> None:
+    """Apply local expiry and retention rules without pruning audit history."""
+
+    async def run() -> None:
+        container = await _container()
+        try:
+            result = await container.retention.run()
+            if await _has_household(container):
+                household_id = await container.identity.default_household_id()
+                await container.audit.append(
+                    household_id,
+                    AuditEventType.CONFIG_CHANGED,
+                    detail={"retention_run": result.model_dump(mode="json")},
+                )
+            typer.echo(json.dumps(result.model_dump(mode="json"), indent=2))
         finally:
             await container.close()
 

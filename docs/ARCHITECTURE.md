@@ -144,3 +144,9 @@ is explicitly experimental.
 The latest A–H verifier measured 107.45 MiB peak RSS on WSL2 x86_64. That supports the lightweight control-
 plane direction but is not a Raspberry Pi result. CPU, latency, thermals, SD/NVMe wear, and ARM
 speaker inference must be measured on the selected board.
+
+File-backed installs use a versioned AES-GCM key ring. Rotation stages a retained key, re-encrypts
+all versioned voice/OAuth records transactionally, and activates it only after database commit.
+Retention removes ephemeral/expired records but never audit-chain rows. OAuth PKCE state is bound to
+the exact manifest digest and identity. Local metrics aggregate only bounded route templates and
+status classes, with no household/user/session/request labels.

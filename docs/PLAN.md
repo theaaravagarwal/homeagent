@@ -77,9 +77,9 @@ or microphone arrives. Current checklist:
   reconnect/resubscribe and entity-registry reconciliation.
 - [x] Add bounded WAV-to-voice-turn contracts, deterministic offline provider fakes, and safe
   speaker-profile export/deletion/re-enrollment lifecycle without adding ML to the base install.
-- [ ] Mature fake OAuth provider lifecycle and reviewed custom-integration lifecycle while keeping
+- [x] Mature fake OAuth provider lifecycle and reviewed custom-integration lifecycle while keeping
   executable MCP disabled without strong isolation.
-- [ ] Add master-key rotation, retention/erasure jobs, privacy-safe metrics, hardened appliance
+- [x] Add master-key rotation, retention/erasure jobs, privacy-safe metrics, hardened appliance
   profiles, and repeatable ARM64 emulation gates.
 - [ ] Re-run clean-install, complete validation, secret/log inspection, and documentation audit.
 

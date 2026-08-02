@@ -53,6 +53,14 @@ class ToolRegistry:
             raise ValueError(f"duplicate tool: {tool.definition.name}")
         self._tools[tool.definition.name] = tool
 
+    def unregister(self, name: str, *, owning_integration: str) -> None:
+        tool = self._tools.get(name)
+        if tool is None:
+            return
+        if tool.definition.owning_integration != owning_integration:
+            raise ValueError("tool ownership does not match unregister request")
+        del self._tools[name]
+
     def get(self, name: str) -> RegisteredTool:
         tool = self._tools.get(name)
         if tool is None:

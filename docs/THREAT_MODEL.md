@@ -47,6 +47,11 @@ history; and the master encryption key.
 - **Secret leakage:** bearer tokens are digested; OAuth/voice blobs are AES-GCM encrypted; connector
   secrets remain behind providers; audit/log/connector data is redacted. Exceptions expose safe
   types/messages rather than raw provider content.
+- **Key-rotation partial failure:** new key material is atomically persisted as inactive before a
+  single immediate database re-encryption transaction and activated afterward. Old versions remain
+  readable. Rotation is an offline action because another process would retain a stale key ring.
+- **OAuth substitution/replay:** state is random and digested, PKCE S256 is used, completion is
+  one-use, and stored state is bound to manifest digest plus local household/user identity.
 - **Runaway integration:** the orchestrator enforces registered timeouts and permits retries only
   for registered idempotent tools. Connector response and request sizes are bounded.
 - **Malicious executable skill / MCP process:** execution is not implemented. The capability report

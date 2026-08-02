@@ -59,6 +59,8 @@ from the public internet.
   app packaging baselines.
 - WAL-mode SQLite with foreign-key enforcement, serialized authority transactions, immutable
   Alembic migrations, and authenticated encrypted backup/restore-to-new-file commands.
+- Versioned local key rotation, explicit retention maintenance, revocable OAuth/custom-integration
+  lifecycles, and bounded privacy-safe process metrics. See [docs/OPERATIONS.md](docs/OPERATIONS.md).
 - Device-bound high-assurance credentials, scoped expiring tokens, revocable sessions, private
   session visibility, bounded request/rate-limit memory, and non-URL WebSocket authentication.
 

@@ -23,6 +23,9 @@ from household_agent.api.schemas import (
     CustomHttpInstall,
     GrantCreate,
     McpCandidateImport,
+    OAuthCompleteBody,
+    OAuthRefreshBody,
+    OAuthStartBody,
     SafetyRuleCreate,
     SetupBody,
     TokenIssueBody,
@@ -56,6 +59,7 @@ from household_agent.errors import AuthenticationError, ErrorCode, HouseholdErro
 from household_agent.hardware.onboarding import OnboardingPlanner
 from household_agent.identity.service import ActorContext
 from household_agent.integrations.extensions.mcp import McpReviewGateway
+from household_agent.observability.metrics import MetricsRegistry
 from household_agent.persistence.database import (
     HouseholdRow,
     IntegrationRow,
@@ -149,6 +153,7 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
     configured = settings or get_settings()
     services = container or Container(configured)
     limiter = RateLimiter(configured.rate_limit_per_minute, configured.rate_limit_max_buckets)
+    metrics = MetricsRegistry()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -202,8 +207,12 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
             return _problem(ErrorCode.RATE_LIMIT, "rate limit exceeded", correlation_id, 429)
         started = time.perf_counter()
         response = await call_next(request)
+        duration_ms = (time.perf_counter() - started) * 1000
+        route = request.scope.get("route")
+        route_template = getattr(route, "path", "__unmatched__")
+        metrics.record(request.method, route_template, response.status_code, duration_ms)
         response.headers["x-correlation-id"] = correlation_id
-        response.headers["x-response-time-ms"] = f"{(time.perf_counter() - started) * 1000:.2f}"
+        response.headers["x-response-time-ms"] = f"{duration_ms:.2f}"
         return response
 
     @app.exception_handler(HouseholdError)
@@ -567,6 +576,14 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
         valid, count = await services.audit.verify_chain(actor.household_id)
         return {"valid": valid, "events": count}
 
+    @app.get("/api/v1/metrics", tags=["diagnostics"])
+    async def local_metrics(actor: Actor) -> dict[str, Any]:
+        if actor.role not in {UserRole.ROOT, UserRole.SUPERUSER, UserRole.ADMINISTRATOR}:
+            raise HouseholdError(
+                ErrorCode.AUTHORIZATION, "administrator access required", status_code=403
+            )
+        return metrics.snapshot()
+
     @app.get("/api/v1/models", tags=["integrations"])
     async def model_health(actor: Actor) -> dict[str, Any]:
         return await services.model.health()
@@ -610,6 +627,86 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
         await services.extensions.review_and_enable(actor, integration_id)
         await audit_configuration(actor, "custom_integration_enabled", str(integration_id))
         return {"id": str(integration_id), "status": "ready"}
+
+    @app.post("/api/v1/skills/http/{integration_id}/disable", tags=["integrations"])
+    async def disable_http(integration_id: UUID, actor: Actor) -> dict[str, Any]:
+        require_feature(configured.custom_http_integrations_enabled, "custom HTTP integrations")
+        await services.extensions.disable(actor, integration_id)
+        await audit_configuration(actor, "custom_integration_disabled", str(integration_id))
+        return {"id": str(integration_id), "status": "disabled"}
+
+    @app.delete("/api/v1/skills/http/{integration_id}", status_code=204, tags=["integrations"])
+    async def uninstall_http(integration_id: UUID, actor: Actor) -> None:
+        require_feature(configured.custom_http_integrations_enabled, "custom HTTP integrations")
+        await services.extensions.uninstall(actor, integration_id)
+        await audit_configuration(actor, "custom_integration_removed", str(integration_id))
+
+    @app.post("/api/v1/oauth/start", status_code=201, tags=["integrations"])
+    async def oauth_start(payload: OAuthStartBody, actor: Actor) -> dict[str, Any]:
+        if actor.user_id is None:
+            raise HouseholdError(
+                ErrorCode.AUTHORIZATION,
+                "a household member is required to connect an account",
+                status_code=403,
+            )
+        started = await services.oauth.start(
+            actor.household_id,
+            actor.user_id,
+            payload.manifest,
+            payload.redirect_uri,
+        )
+        await audit_configuration(actor, "oauth_authorization_started", payload.manifest.id)
+        return started.model_dump(mode="json")
+
+    @app.post("/api/v1/oauth/complete", status_code=201, tags=["integrations"])
+    async def oauth_complete(payload: OAuthCompleteBody, actor: Actor) -> dict[str, Any]:
+        if actor.user_id is None:
+            raise HouseholdError(
+                ErrorCode.AUTHORIZATION,
+                "a household member is required to connect an account",
+                status_code=403,
+            )
+        credential_id = await services.oauth.complete(
+            payload.manifest,
+            state=payload.state,
+            code=payload.code,
+            expected_household_id=actor.household_id,
+            expected_user_id=actor.user_id,
+        )
+        await audit_configuration(actor, "oauth_account_connected", str(credential_id))
+        return {"credential_id": str(credential_id), "tokens_exposed": False}
+
+    @app.get("/api/v1/oauth/credentials", tags=["integrations"])
+    async def oauth_credentials(actor: Actor) -> list[dict[str, object]]:
+        if actor.user_id is None:
+            return []
+        return await services.oauth.list_credentials(actor.household_id, actor.user_id)
+
+    @app.post("/api/v1/oauth/credentials/{credential_id}/refresh", tags=["integrations"])
+    async def oauth_refresh(
+        credential_id: UUID, payload: OAuthRefreshBody, actor: Actor
+    ) -> dict[str, Any]:
+        if actor.user_id is None:
+            raise HouseholdError(
+                ErrorCode.AUTHORIZATION, "a household member is required", status_code=403
+            )
+        await services.oauth.refresh(
+            credential_id,
+            actor.household_id,
+            actor.user_id,
+            payload.manifest,
+        )
+        await audit_configuration(actor, "oauth_credential_refreshed", str(credential_id))
+        return {"credential_id": str(credential_id), "status": "ready"}
+
+    @app.delete("/api/v1/oauth/credentials/{credential_id}", status_code=204, tags=["integrations"])
+    async def oauth_revoke(credential_id: UUID, actor: Actor) -> None:
+        if actor.user_id is None:
+            raise HouseholdError(
+                ErrorCode.AUTHORIZATION, "a household member is required", status_code=403
+            )
+        await services.oauth.revoke(credential_id, actor.household_id, actor.user_id)
+        await audit_configuration(actor, "oauth_credential_revoked", str(credential_id))
 
     @app.get("/api/v1/mcp/status", tags=["integrations"])
     async def mcp_status(actor: Actor) -> dict[str, Any]:

@@ -14,6 +14,7 @@ def main() -> None:
         Path("migrations/env.py"),
         Path("migrations/versions/0001_initial_initial_schema.py"),
         Path("migrations/versions/0002_identity_sessions.py"),
+        Path("migrations/versions/0003_operational_lifecycle.py"),
         Path("src/household_agent/models/__init__.py"),
         Path("src/household_agent/models/gateway.py"),
     ]

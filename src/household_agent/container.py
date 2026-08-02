@@ -39,7 +39,13 @@ from household_agent.policy.privacy import PrivacyRouter
 from household_agent.policy.service import AuthorizationService
 from household_agent.security.consent import ConsentService
 from household_agent.security.redaction import Redactor
-from household_agent.security.secrets import EnvironmentSecretProvider, LocalKeyProvider
+from household_agent.security.retention import RetentionService
+from household_agent.security.rotation import KeyRotationService
+from household_agent.security.secrets import (
+    EnvironmentSecretProvider,
+    LocalKeyProvider,
+    LocalKeyRingProvider,
+)
 from household_agent.simulation.home import SimulatedHomeGateway
 from household_agent.simulation.seed import DemoSeeder
 from household_agent.skills.builtin import built_in_manifests
@@ -54,11 +60,23 @@ class Container:
         configure_logging(settings.log_level, settings.log_json)
         self.database = Database(settings.database_url)
         self.redactor = Redactor()
-        key_path = Path(settings.state_directory) / "master.key"
+        state_path = Path(settings.state_directory)
+        key_path = state_path / "master.key"
         self.keys = (
             LocalKeyProvider.from_base64(settings.master_key)
             if settings.master_key
-            else LocalKeyProvider.load_or_create(key_path)
+            else LocalKeyRingProvider.load_or_create(
+                state_path / "master-keyring.json", legacy_path=key_path
+            )
+        )
+        self.key_rotation = (
+            KeyRotationService(self.database, self.keys)
+            if isinstance(self.keys, LocalKeyRingProvider)
+            else None
+        )
+        self.retention = RetentionService(
+            self.database,
+            revoked_credential_days=settings.revoked_credential_retention_days,
         )
         self.backups = SQLiteBackupService(settings.database_url, self.keys)
         self.secrets = EnvironmentSecretProvider()

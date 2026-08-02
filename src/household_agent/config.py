@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     custom_http_integrations_enabled: bool = True
     mcp_execution_enabled: bool = False
     voice_profiles_enabled: bool = True
+    revoked_credential_retention_days: int = Field(default=30, ge=1, le=3650)
 
     @model_validator(mode="after")
     def local_bind_by_default(self) -> "Settings":

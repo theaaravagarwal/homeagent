@@ -304,8 +304,10 @@ class OAuthStateRow(Base):
     household_id: Mapped[str] = mapped_column(String(36), index=True)
     user_id: Mapped[str] = mapped_column(String(36), index=True)
     provider: Mapped[str] = mapped_column(String(60))
+    manifest_digest: Mapped[str] = mapped_column(String(64))
     state_digest: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     encrypted_code_verifier: Mapped[str] = mapped_column(Text)
+    key_version: Mapped[str] = mapped_column(String(40))
     redirect_uri: Mapped[str] = mapped_column(String(500))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     consumed: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -323,6 +325,8 @@ class CredentialRow(Base):
     metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ConsentRow(Base):

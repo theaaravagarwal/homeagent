@@ -119,6 +119,12 @@ def test_cli_encrypted_backup_and_restore(cli_environment: Path, tmp_path: Path)
     overwrite = runner.invoke(app, ["database", "restore", str(backup), str(restored)])
     assert overwrite.exit_code == 1
     assert "already exists" in overwrite.output
+    refused_rotation = runner.invoke(app, ["database", "rotate-keys"])
+    assert refused_rotation.exit_code == 2
+    rotated = runner.invoke(app, ["database", "rotate-keys", "--backend-stopped"])
+    assert rotated.exit_code == 0 and '"active_version": "local-v2"' in rotated.output
+    retention = runner.invoke(app, ["database", "retention-run"])
+    assert retention.exit_code == 0 and '"audit_events_deleted": 0' in retention.output
 
 
 def test_cli_serve_uses_validated_local_settings(

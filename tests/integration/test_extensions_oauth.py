@@ -12,7 +12,8 @@ from household_agent.integrations.extensions.http import (
     HttpOperation,
 )
 from household_agent.integrations.oauth.service import OAuthProviderManifest
-from household_agent.security.secrets import SecretProvider
+from household_agent.persistence.database import IntegrationRow
+from household_agent.security.secrets import SecretProvider, new_token
 from household_agent.simulation.seed import DEMO_HOUSEHOLD_ID, DEMO_USERS
 from household_agent.skills.manifest import (
     NetworkDestination,
@@ -21,12 +22,14 @@ from household_agent.skills.manifest import (
 )
 from tests.conftest import SeededBackend
 
+FIXTURE_CONNECTOR_SECRET = new_token()
+
 
 class FixtureSecrets(SecretProvider):
     def get(self, reference: str) -> str:
         if reference != "weather_key":
             raise KeyError(reference)
-        return "private-connector-token"
+        return FIXTURE_CONNECTOR_SECRET
 
 
 def http_manifests() -> tuple[SkillManifest, HttpConnectorManifest]:
@@ -79,7 +82,7 @@ async def test_declarative_http_fixed_request_and_redacted_untrusted_result() ->
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url == httpx.URL("http://localhost:9876/forecast?city=Seattle")
-        assert request.headers["Authorization"] == "Bearer private-connector-token"
+        assert request.headers["Authorization"] == f"Bearer {FIXTURE_CONNECTOR_SECRET}"
         return httpx.Response(
             200,
             json={"forecast": "sunny", "contact": "person@example.com"},
@@ -110,6 +113,21 @@ async def test_extension_review_enable_and_manifest_binding(backend: SeededBacke
     assert backend.container.skills.can_execute(skill.id)
     health = await backend.container.extensions.health(DEMO_HOUSEHOLD_ID)
     assert health[0]["enabled"] is True
+    await backend.container.extensions.disable(root, integration_id)
+    assert not backend.container.skills.can_execute(skill.id)
+    with pytest.raises(HouseholdError):
+        backend.container.registry.get("weather_custom.forecast")
+    await backend.container.extensions.review_and_enable(root, integration_id)
+    assert backend.container.skills.can_execute(skill.id)
+    with pytest.raises(HouseholdError) as duplicate:
+        await backend.container.extensions.install_http_for_review(root, skill, connector)
+    assert duplicate.value.code is ErrorCode.CONFLICT
+    await backend.container.extensions.uninstall(root, integration_id)
+    assert not backend.container.skills.can_execute(skill.id)
+    replacement_id = await backend.container.extensions.install_http_for_review(
+        root, skill.model_copy(update={"version": "1.0.1"}), connector
+    )
+    assert replacement_id != integration_id
     guest = await backend.container.identity.demo_actor("guest")
     with pytest.raises(HouseholdError) as forbidden:
         await backend.container.extensions.install_http_for_review(guest, skill, connector)
@@ -169,6 +187,29 @@ async def test_reviewed_custom_skill_executes_only_through_policy_pipeline(
             root,
         )
     assert invalid.value.code is ErrorCode.VALIDATION
+
+
+async def test_enabled_extension_tampering_is_disabled_on_reload(backend: SeededBackend) -> None:
+    root = await backend.container.identity.demo_actor("root")
+    skill, connector = http_manifests()
+    integration_id = await backend.container.extensions.install_http_for_review(
+        root, skill, connector
+    )
+    await backend.container.extensions.review_and_enable(root, integration_id)
+    await backend.container.extensions.close()
+    async with backend.container.database.session() as session:
+        row = await session.get(IntegrationRow, str(integration_id))
+        assert row is not None
+        changed = dict(row.config)
+        changed_skill = dict(changed["skill"])
+        changed_skill["description"] = "changed after review"
+        changed["skill"] = changed_skill
+        row.config = changed
+    await backend.container.extensions.load_enabled()
+    async with backend.container.database.session() as session:
+        row = await session.get(IntegrationRow, str(integration_id))
+    assert row is not None and not row.enabled and row.status == "degraded"
+    assert not backend.container.skills.can_execute(skill.id)
 
 
 async def test_custom_tool_timeout_is_enforced_outside_the_executor(
@@ -231,6 +272,16 @@ async def test_oauth_pkce_state_encrypted_token_and_replay(backend: SeededBacken
     )
     token_set = await backend.container.oauth.load_for_connector(credential_id, "demo_calendar")
     assert token_set.granted_scopes == ("calendar.read",)
+    listed = await backend.container.oauth.list_credentials(DEMO_HOUSEHOLD_ID, DEMO_USERS["aarav"])
+    assert listed[0]["provider"] == "demo_calendar"
+    await backend.container.oauth.refresh(
+        credential_id,
+        DEMO_HOUSEHOLD_ID,
+        DEMO_USERS["aarav"],
+        manifest,
+    )
+    refreshed = await backend.container.oauth.load_for_connector(credential_id, "demo_calendar")
+    assert refreshed.access_token != token_set.access_token
     with pytest.raises(HouseholdError) as replay:
         await backend.container.oauth.complete(
             manifest, state=started.state, code="valid-demo-code"
@@ -240,6 +291,21 @@ async def test_oauth_pkce_state_encrypted_token_and_replay(backend: SeededBacken
         await backend.container.oauth.complete(
             manifest, state="invalid-state", code="valid-demo-code"
         )
+    swapped = await backend.container.oauth.start(
+        DEMO_HOUSEHOLD_ID,
+        DEMO_USERS["aarav"],
+        manifest,
+        "http://127.0.0.1:8787/oauth/callback",
+    )
+    changed_manifest = manifest.model_copy(update={"scopes": ("calendar.write",)})
+    with pytest.raises(HouseholdError) as manifest_swap:
+        await backend.container.oauth.complete(
+            changed_manifest, state=swapped.state, code="valid-demo-code"
+        )
+    assert manifest_swap.value.code is ErrorCode.AUTHENTICATION
+    await backend.container.oauth.revoke(credential_id, DEMO_HOUSEHOLD_ID, DEMO_USERS["aarav"])
+    with pytest.raises(HouseholdError):
+        await backend.container.oauth.load_for_connector(credential_id, "demo_calendar")
 
 
 def test_http_and_oauth_manifests_reject_untrusted_origins() -> None:

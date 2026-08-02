@@ -109,17 +109,7 @@ class DeclarativeHttpConnector:
                 f"unknown connector arguments: {sorted(unknown)}",
                 status_code=422,
             )
-        headers: dict[str, str] = {}
-        if self.manifest.auth_secret_reference:
-            try:
-                secret = self.secrets.get(self.manifest.auth_secret_reference)
-            except (KeyError, ValueError) as exc:
-                raise HouseholdError(
-                    ErrorCode.INTEGRATION_UNAVAILABLE,
-                    "connector credential is unavailable",
-                    status_code=503,
-                ) from exc
-            headers["Authorization"] = f"{self.manifest.auth_scheme} {secret}"
+        headers = self._auth_headers()
         params = {key: arguments[key] for key in operation.query_fields if key in arguments}
         body = {key: arguments[key] for key in operation.body_fields if key in arguments}
         try:
@@ -174,13 +164,30 @@ class DeclarativeHttpConnector:
         }
 
     async def health(self) -> dict[str, Any]:
+        try:
+            headers = self._auth_headers()
+        except HouseholdError:
+            return {"status": "missing_secret"}
         if self.manifest.health_path is None:
             return {"status": "configured", "network_probe": "not_declared"}
         try:
-            response = await self._client.get(self.manifest.health_path, timeout=3)
+            response = await self._client.get(self.manifest.health_path, headers=headers, timeout=3)
             return {
                 "status": "ready" if response.status_code < 400 else "degraded",
                 "http_status": response.status_code,
             }
         except httpx.HTTPError as exc:
             return {"status": "unavailable", "error": type(exc).__name__}
+
+    def _auth_headers(self) -> dict[str, str]:
+        if not self.manifest.auth_secret_reference:
+            return {}
+        try:
+            secret = self.secrets.get(self.manifest.auth_secret_reference)
+        except (KeyError, ValueError) as exc:
+            raise HouseholdError(
+                ErrorCode.INTEGRATION_UNAVAILABLE,
+                "connector credential is unavailable",
+                status_code=503,
+            ) from exc
+        return {"Authorization": f"{self.manifest.auth_scheme} {secret}"}

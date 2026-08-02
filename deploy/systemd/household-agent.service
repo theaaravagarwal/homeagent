@@ -1,7 +1,6 @@
 [Unit]
 Description=Local-first Household Agent
-After=network-online.target
-Wants=network-online.target
+After=local-fs.target
 
 [Service]
 Type=simple
@@ -18,12 +17,23 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+PrivateDevices=true
+ProtectProc=invisible
+ProcSubset=pid
 ReadWritePaths=/var/lib/household-agent
 StateDirectory=household-agent
 StateDirectoryMode=0700
 RestrictSUIDSGID=true
 LockPersonality=true
 RestrictRealtime=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+DevicePolicy=closed
 SystemCallArchitectures=native
 UMask=0077
 

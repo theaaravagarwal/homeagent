@@ -284,6 +284,59 @@ async def test_hardware_tools_skills_and_sandbox_diagnostics(backend: SeededBack
         assert sandbox.json()["strong_isolation"] is False
 
 
+async def test_oauth_api_lifecycle_and_privacy_safe_metrics(backend: SeededBackend) -> None:
+    provider = {
+        "id": "api_calendar",
+        "authorization_endpoint": "https://accounts.example.test/authorize",
+        "token_endpoint": "https://accounts.example.test/token",
+        "client_id": "local-client",
+        "scopes": ["calendar.read"],
+    }
+    async with client_for(backend) as client:
+        started = await client.post(
+            "/api/v1/oauth/start",
+            headers=auth(backend, "aarav"),
+            json={
+                "manifest": provider,
+                "redirect_uri": "http://127.0.0.1:8787/oauth/callback",
+            },
+        )
+        assert started.status_code == 201
+        completed = await client.post(
+            "/api/v1/oauth/complete",
+            headers=auth(backend, "aarav"),
+            json={
+                "manifest": provider,
+                "state": started.json()["state"],
+                "code": "valid-demo-code",
+            },
+        )
+        assert completed.status_code == 201 and completed.json()["tokens_exposed"] is False
+        credential_id = completed.json()["credential_id"]
+        listed = await client.get("/api/v1/oauth/credentials", headers=auth(backend, "aarav"))
+        assert listed.json()[0]["provider"] == "api_calendar"
+        refreshed = await client.post(
+            f"/api/v1/oauth/credentials/{credential_id}/refresh",
+            headers=auth(backend, "aarav"),
+            json={"manifest": provider},
+        )
+        assert refreshed.status_code == 200
+        revoked = await client.delete(
+            f"/api/v1/oauth/credentials/{credential_id}",
+            headers=auth(backend, "aarav"),
+        )
+        assert revoked.status_code == 204
+        metrics = await client.get("/api/v1/metrics", headers=auth(backend, "root"))
+        assert metrics.status_code == 200
+        encoded = metrics.text
+        assert credential_id not in encoded
+        assert str(DEMO_USERS["aarav"]) not in encoded
+        assert any(
+            item["route"] == "/api/v1/oauth/credentials/{credential_id}/refresh"
+            for item in metrics.json()["http"]
+        )
+
+
 async def test_typed_tool_api_and_mcp_review_only_import(backend: SeededBackend) -> None:
     async with client_for(backend) as client:
         invoked = await client.post(

@@ -169,6 +169,28 @@ class SkillRegistry:
     def can_execute(self, skill_id: str) -> bool:
         return skill_id in self._enabled and skill_id in self._executors
 
+    def installed_digest(self, skill_id: str) -> str | None:
+        manifest = self._manifests.get(skill_id)
+        return manifest.digest() if manifest is not None else None
+
+    def disable(self, skill_id: str) -> None:
+        manifest = self._manifests.get(skill_id)
+        if manifest is None:
+            return
+        if manifest.built_in:
+            raise ValueError("built-in skills cannot be disabled")
+        for item in manifest.tools:
+            self.tools.unregister(item.name, owning_integration=skill_id)
+        self._enabled.discard(skill_id)
+        self._executors.pop(skill_id, None)
+
+    def uninstall(self, skill_id: str) -> None:
+        manifest = self._manifests.get(skill_id)
+        if manifest is None:
+            return
+        self.disable(skill_id)
+        self._manifests.pop(skill_id, None)
+
     async def execute(
         self, skill_id: str, operation: str, arguments: dict[str, Any]
     ) -> dict[str, Any]:

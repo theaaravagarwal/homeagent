@@ -125,7 +125,11 @@ class SQLiteBackupService:
             raise BackupError("backup schema revision is unsupported")
         associated_data = canonical_json(header.model_dump(mode="json")).encode()
         try:
-            plaintext = self.keys.decrypt(envelope.ciphertext, associated_data=associated_data)
+            plaintext = self.keys.decrypt(
+                envelope.ciphertext,
+                associated_data=associated_data,
+                key_version=header.key_version,
+            )
         except Exception as exc:
             raise BackupError("backup authentication failed") from exc
         if len(plaintext) > MAX_DATABASE_BYTES:

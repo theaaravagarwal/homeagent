@@ -198,6 +198,7 @@ class VoiceIdentityService:
         plaintext = self.keys.decrypt(
             row.encrypted_embedding,
             associated_data=self._associated_data(household_id, user_id),
+            key_version=row.key_version,
         )
         embedding = self._validate_embedding(
             json.loads(plaintext), self.encoder.embedding_dimensions
@@ -308,6 +309,7 @@ class VoiceIdentityService:
             plaintext = self.keys.decrypt(
                 row.encrypted_embedding,
                 associated_data=self._associated_data(household_id, enrolled_user_id),
+                key_version=row.key_version,
             )
             enrolled = [float(value) for value in json.loads(plaintext)]
             scores[enrolled_user_id] = max(-1.0, min(1.0, cosine_similarity(probe, enrolled)))
