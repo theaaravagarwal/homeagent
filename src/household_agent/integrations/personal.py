@@ -10,8 +10,8 @@ from sqlalchemy import func, or_, select
 from household_agent.domain.enums import MemoryScope
 from household_agent.errors import AuthorizationError, ErrorCode, HouseholdError, NotFoundError
 from household_agent.identity.service import ActorContext
+from household_agent.integrations.contracts import CalendarProvider
 from household_agent.persistence.database import (
-    CalendarEventRow,
     ChoreRow,
     Database,
     EmailRow,
@@ -41,8 +41,9 @@ def annotate_untrusted(text: str) -> dict[str, Any]:
 
 
 class PersonalIntegrationService:
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: Database, calendar: CalendarProvider) -> None:
         self.database = database
+        self.calendar = calendar
 
     async def execute(
         self,
@@ -118,119 +119,35 @@ class PersonalIntegrationService:
 
     async def _agenda(self, arguments: dict[str, Any], actor: ActorContext) -> dict[str, Any]:
         owner = await self.resolve_target_user(arguments, actor)
-        day = date.fromisoformat(str(arguments["day"]))
-        start = datetime.combine(day, datetime.min.time(), UTC)
-        end = start + timedelta(days=1)
-        async with self.database.session() as session:
-            result = await session.execute(
-                select(CalendarEventRow)
-                .where(
-                    CalendarEventRow.household_id == str(actor.household_id),
-                    CalendarEventRow.owner_user_id == str(owner),
-                    CalendarEventRow.starts_at >= start,
-                    CalendarEventRow.starts_at < end,
-                    CalendarEventRow.status == "confirmed",
-                )
-                .order_by(CalendarEventRow.starts_at)
-            )
-            rows = result.scalars().all()
-        return {
-            "owner_user_id": str(owner),
-            "events": [
-                {
-                    "id": row.id,
-                    "title": row.title,
-                    "starts_at": row.starts_at.isoformat(),
-                    "ends_at": row.ends_at.isoformat(),
-                }
-                for row in rows
-            ],
-        }
+        return await self.calendar.agenda(
+            actor.household_id, owner, date.fromisoformat(str(arguments["day"]))
+        )
 
     async def _calendar_search(
         self, arguments: dict[str, Any], actor: ActorContext
     ) -> dict[str, Any]:
         owner = await self.resolve_target_user(arguments, actor)
-        query = f"%{arguments['query']}%"
-        async with self.database.session() as session:
-            result = await session.execute(
-                select(CalendarEventRow)
-                .where(
-                    CalendarEventRow.household_id == str(actor.household_id),
-                    CalendarEventRow.owner_user_id == str(owner),
-                    CalendarEventRow.status == "confirmed",
-                    or_(
-                        CalendarEventRow.title.ilike(query),
-                        CalendarEventRow.description.ilike(query),
-                    ),
-                )
-                .order_by(CalendarEventRow.starts_at)
-                .limit(20)
-            )
-            rows = result.scalars().all()
-        return {
-            "owner_user_id": str(owner),
-            "events": [
-                {
-                    "id": row.id,
-                    "title": row.title,
-                    "starts_at": row.starts_at.isoformat(),
-                    "description": annotate_untrusted(row.description),
-                }
-                for row in rows
-            ],
-        }
+        result = await self.calendar.search(actor.household_id, owner, str(arguments["query"]))
+        for event in result["events"]:
+            if "description" in event:
+                event["description"] = annotate_untrusted(str(event["description"]))
+        return result
 
     async def _calendar_propose(
         self, arguments: dict[str, Any], actor: ActorContext
     ) -> dict[str, Any]:
-        starts_at = self._parse_datetime(str(arguments["starts_at"]))
-        ends_at = self._parse_datetime(str(arguments["ends_at"]))
-        if ends_at <= starts_at:
-            raise HouseholdError(
-                ErrorCode.VALIDATION, "calendar event must end after it starts", status_code=422
-            )
-        proposal_id = uuid4()
-        async with self.database.session() as session:
-            session.add(
-                CalendarEventRow(
-                    id=str(proposal_id),
-                    household_id=str(actor.household_id),
-                    owner_user_id=str(actor.user_id),
-                    title=arguments["title"],
-                    starts_at=starts_at,
-                    ends_at=ends_at,
-                    description=arguments.get("description", ""),
-                    status="proposed",
-                )
-            )
-        return {
-            "proposal_id": str(proposal_id),
-            "status": "proposed",
-            "event": {
-                "title": arguments["title"],
-                "starts_at": starts_at.isoformat(),
-                "ends_at": ends_at.isoformat(),
-            },
-        }
+        if actor.user_id is None:
+            raise AuthorizationError("identified user required")
+        return await self.calendar.propose_event(actor.household_id, actor.user_id, arguments)
 
     async def _calendar_create(
         self, arguments: dict[str, Any], actor: ActorContext
     ) -> dict[str, Any]:
-        async with self.database.session() as session:
-            row = await session.get(CalendarEventRow, str(arguments["proposal_id"]))
-            if (
-                row is None
-                or row.household_id != str(actor.household_id)
-                or row.owner_user_id != str(actor.user_id)
-            ):
-                raise NotFoundError("calendar proposal not found")
-            if row.status != "proposed":
-                raise HouseholdError(
-                    ErrorCode.CONFLICT, "calendar proposal is no longer pending", status_code=409
-                )
-            row.status = "confirmed"
-        return {"event_id": row.id, "status": "confirmed", "title": row.title}
+        if actor.user_id is None:
+            raise AuthorizationError("identified user required")
+        return await self.calendar.create_approved_event(
+            actor.household_id, actor.user_id, arguments["proposal_id"]
+        )
 
     async def _email_search(self, arguments: dict[str, Any], actor: ActorContext) -> dict[str, Any]:
         owner = await self.resolve_target_user(arguments, actor)

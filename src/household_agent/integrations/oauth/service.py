@@ -312,6 +312,38 @@ class OAuthService:
         )
         return OAuthTokenSet.model_validate(json.loads(plaintext))
 
+    async def load_current_for_owner(
+        self, household_id: UUID, user_id: UUID, provider: str
+    ) -> tuple[UUID, OAuthTokenSet]:
+        """Load only the owner's active encrypted OAuth credential for a fixed connector."""
+        async with self.database.session() as session:
+            result = await session.execute(
+                select(CredentialRow)
+                .where(
+                    CredentialRow.household_id == str(household_id),
+                    CredentialRow.user_id == str(user_id),
+                    CredentialRow.provider == provider,
+                    CredentialRow.kind == "oauth_token_set",
+                    CredentialRow.revoked_at.is_(None),
+                )
+                .order_by(CredentialRow.updated_at.desc())
+                .limit(1)
+            )
+            row = result.scalar_one_or_none()
+        if row is None:
+            raise NotFoundError("OAuth credential not found")
+        return UUID(row.id), await self.load_for_connector(UUID(row.id), provider)
+
+    async def refresh_for_owner(
+        self,
+        credential_id: UUID,
+        household_id: UUID,
+        user_id: UUID,
+        manifest: OAuthProviderManifest,
+    ) -> None:
+        """Refresh an owned credential without exposing its token material to callers."""
+        await self.refresh(credential_id, household_id, user_id, manifest)
+
     async def list_credentials(self, household_id: UUID, user_id: UUID) -> list[dict[str, object]]:
         async with self.database.session() as session:
             result = await session.execute(

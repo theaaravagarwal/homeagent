@@ -5,6 +5,7 @@ from ipaddress import ip_address
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -44,6 +45,9 @@ class Settings(BaseSettings):
     home_assistant_token: str | None = None
     home_assistant_mapping_file: Path | None = None
     home_assistant_events_enabled: bool = False
+    calendar_provider: Literal["simulated", "google"] = "simulated"
+    google_calendar_client_id: str | None = None
+    google_calendar_time_zone: str = "UTC"
     master_key: str | None = None
     state_directory: Path = Path(".local")
     log_level: str = "INFO"
@@ -77,6 +81,12 @@ class Settings(BaseSettings):
             raise ValueError(
                 "Home Assistant gateway requires both URL and token environment settings"
             )
+        if self.calendar_provider == "google" and not self.google_calendar_client_id:
+            raise ValueError("Google Calendar requires google_calendar_client_id")
+        try:
+            ZoneInfo(self.google_calendar_time_zone)
+        except Exception as error:
+            raise ValueError("google_calendar_time_zone must be an IANA timezone") from error
         if self.model_provider == "ollama":
             hostname = urlparse(self.ollama_url).hostname or ""
             loopback = hostname in {"localhost", "127.0.0.1", "::1"}

@@ -11,6 +11,13 @@ from household_agent.domain.schemas import ModelEndpoint
 from household_agent.hardware.onboarding import FakeSatelliteRegistry, SimulatedHardwareProvider
 from household_agent.identity.service import IdentityService
 from household_agent.identity.setup import HouseholdSetupService
+from household_agent.integrations.calendar import (
+    GOOGLE_CALENDAR_PROVIDER_ID,
+    GOOGLE_CALENDAR_READONLY_SCOPE,
+    GoogleCalendarProvider,
+    SimulatorCalendarProvider,
+)
+from household_agent.integrations.contracts import CalendarProvider
 from household_agent.integrations.extensions.manager import ExtensionManager
 from household_agent.integrations.home_assistant.catalog import HomeAssistantCatalogSynchronizer
 from household_agent.integrations.home_assistant.gateway import HomeAutomationGateway
@@ -25,7 +32,7 @@ from household_agent.integrations.home_assistant.websocket import (
     StateEventHandler,
     websockets_connector,
 )
-from household_agent.integrations.oauth.service import OAuthService
+from household_agent.integrations.oauth.service import OAuthProviderManifest, OAuthService
 from household_agent.integrations.personal import PersonalIntegrationService
 from household_agent.logging import configure_logging
 from household_agent.models.gateway import FakeModelProvider, ModelProvider, OllamaProvider
@@ -123,9 +130,25 @@ class Container:
                 )
         else:
             self.home = SimulatedHomeGateway(self.database, self.events)
-        self.personal = PersonalIntegrationService(self.database)
         self.voice = VoiceIdentityService(self.database, self.keys, self.audit)
         self.oauth = OAuthService(self.database, self.keys)
+        self.calendar: CalendarProvider
+        if settings.calendar_provider == "google":
+            assert settings.google_calendar_client_id is not None
+            self.calendar = GoogleCalendarProvider(
+                self.oauth,
+                OAuthProviderManifest(
+                    id=GOOGLE_CALENDAR_PROVIDER_ID,
+                    authorization_endpoint="https://accounts.google.com/o/oauth2/v2/auth",
+                    token_endpoint="https://oauth2.googleapis.com/token",  # noqa: S106 - OAuth URL
+                    client_id=settings.google_calendar_client_id,
+                    scopes=(GOOGLE_CALENDAR_READONLY_SCOPE,),
+                ),
+                time_zone=settings.google_calendar_time_zone,
+            )
+        else:
+            self.calendar = SimulatorCalendarProvider(self.database)
+        self.personal = PersonalIntegrationService(self.database, self.calendar)
         self.consent = ConsentService(self.database)
         self.hardware = SimulatedHardwareProvider()
         self.satellites = FakeSatelliteRegistry()
@@ -195,6 +218,8 @@ class Container:
             await asyncio.gather(self._home_event_task, return_exceptions=True)
             self._home_event_task = None
         await self.extensions.close()
+        if isinstance(self.calendar, GoogleCalendarProvider):
+            await self.calendar.close()
         await self.database.close()
 
     def _home_assistant_event_handler(self, household_id: UUID) -> StateEventHandler:

@@ -18,6 +18,12 @@ class CalendarProvider(Protocol):
         self, household_id: UUID, owner_user_id: UUID, payload: dict[str, Any]
     ) -> dict[str, Any]: ...
 
+    async def create_approved_event(
+        self, household_id: UUID, owner_user_id: UUID, proposal_id: UUID
+    ) -> dict[str, Any]: ...
+
+    async def health(self) -> dict[str, Any]: ...
+
 
 class EmailProvider(Protocol):
     async def search(
