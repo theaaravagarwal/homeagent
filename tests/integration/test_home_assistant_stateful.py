@@ -14,6 +14,7 @@ from household_agent.errors import ErrorCode, HouseholdError
 from household_agent.identity.setup import HouseholdSetupService
 from household_agent.integrations.home_assistant.catalog import HomeAssistantCatalogSynchronizer
 from household_agent.integrations.home_assistant.rest import (
+    MAX_RESPONSE_BYTES,
     HomeAssistantEntityMapping,
     HomeAssistantRestGateway,
     load_entity_mappings,
@@ -328,3 +329,110 @@ async def test_container_syncs_catalog_audits_once_and_emits_redacted_events(tmp
     audit = await restarted.audit.list(household_id)
     assert sum(item.event_type is AuditEventType.CONFIG_CHANGED for item in audit) == 1
     await restarted.close()
+
+
+async def test_rest_adapter_fails_closed_on_auth_payload_mapping_and_transport_boundaries(
+    tmp_path,
+) -> None:
+    device_id = uuid4()
+    mapping = HomeAssistantEntityMapping(device_id=device_id, entity_id="light.reviewed")
+
+    def invalid_entities(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"not": "a state list"})
+
+    gateway = HomeAssistantRestGateway(
+        "http://localhost:8123",
+        new_token(),
+        mappings=[mapping],
+        transport=httpx.MockTransport(invalid_entities),
+    )
+    with pytest.raises(HouseholdError, match="invalid entity"):
+        await gateway.list_entities()
+
+    def unauthorized(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(403)
+
+    gateway = HomeAssistantRestGateway(
+        "http://localhost:8123", new_token(), transport=httpx.MockTransport(unauthorized)
+    )
+    assert (await gateway.health())["error"] == ErrorCode.AUTHENTICATION.value
+
+    def oversized(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"x" * (MAX_RESPONSE_BYTES + 1))
+
+    gateway = HomeAssistantRestGateway(
+        "http://localhost:8123", new_token(), transport=httpx.MockTransport(oversized)
+    )
+    with pytest.raises(HouseholdError, match="exceeded"):
+        await gateway.validate_authentication()
+
+    def unavailable(_: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("offline")
+
+    gateway = HomeAssistantRestGateway(
+        "http://localhost:8123", new_token(), transport=httpx.MockTransport(unavailable)
+    )
+    with pytest.raises(HouseholdError) as offline:
+        await gateway.validate_authentication()
+    assert offline.value.code is ErrorCode.INTEGRATION_UNAVAILABLE
+
+    missing = tmp_path / "missing.json"
+    with pytest.raises(ValueError, match="missing"):
+        load_entity_mappings(missing)
+    malformed = tmp_path / "malformed.json"
+    malformed.write_text("{", encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid"):
+        load_entity_mappings(malformed)
+
+
+async def test_rest_adapter_controls_only_approved_mappings_and_normalizes_bad_states() -> None:
+    token = new_token()
+    light_id, cover_id = uuid4(), uuid4()
+    fake = StatefulHomeAssistantFake(
+        token,
+        [
+            entity("light.reviewed", "on", friendly_name="Reviewed", brightness=10),
+            entity("cover.blinds", "open"),
+        ],
+    )
+    gateway = HomeAssistantRestGateway(
+        "http://localhost:8123",
+        token,
+        mappings=[
+            HomeAssistantEntityMapping(device_id=light_id, entity_id="light.reviewed"),
+            HomeAssistantEntityMapping(device_id=cover_id, entity_id="cover.blinds"),
+        ],
+        transport=fake.transport,
+    )
+    await gateway.execute(
+        uuid4(), "set_lights", {"device_id": str(light_id), "on": False}, idempotency_key="ignored"
+    )
+    await gateway.execute(
+        uuid4(),
+        "set_blinds",
+        {"device_id": str(cover_id), "position": 42},
+        idempotency_key="ignored",
+    )
+    assert fake.entities["light.reviewed"]["state"] == "off"
+    assert fake.entities["cover.blinds"]["attributes"]["current_position"] == 42
+    for arguments in ({"device_id": "not-a-uuid"}, {"room_id": "not-a-uuid"}):
+        with pytest.raises(HouseholdError, match=r"invalid internal|invalid room"):
+            await gateway.execute(uuid4(), "set_lights", arguments, idempotency_key="ignored")
+    with pytest.raises(HouseholdError, match="unsupported"):
+        await gateway.execute(uuid4(), "arbitrary", {}, idempotency_key="ignored")
+    with pytest.raises(HouseholdError, match="does not support"):
+        await gateway.execute(
+            uuid4(),
+            "set_temperature",
+            {"device_id": str(light_id), "target_f": 70},
+            idempotency_key="ignored",
+        )
+
+    with pytest.raises(HouseholdError, match="did not match"):
+        gateway._mapped_device(uuid4(), gateway.mappings[light_id], {"entity_id": "light.other"})
+    unavailable = gateway._mapped_device(
+        uuid4(),
+        gateway.mappings[light_id],
+        {"entity_id": "light.reviewed", "state": "unknown", "attributes": []},
+    )
+    assert unavailable.state.available is False and unavailable.state.values == {"state": "unknown"}

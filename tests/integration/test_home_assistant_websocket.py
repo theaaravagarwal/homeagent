@@ -5,10 +5,14 @@ from typing import Any
 
 import pytest
 
+from household_agent.errors import HouseholdError
 from household_agent.integrations.home_assistant.websocket import (
     HomeAssistantEventSubscriber,
     HomeAssistantStateEvent,
+    HomeAssistantWebSocketAdapter,
     JsonWebSocket,
+    _WebsocketsJsonConnection,
+    websockets_connector,
 )
 from household_agent.security.secrets import new_token
 
@@ -123,3 +127,77 @@ def test_subscriber_rejects_credentialed_or_dynamic_origins() -> None:
     ):
         with pytest.raises(ValueError):
             HomeAssistantEventSubscriber(url, new_token(), connector=connector)
+
+
+def test_websocket_normalization_drops_malformed_or_unrelated_events() -> None:
+    invalid = [
+        {"type": "result"},
+        {"type": "event", "event": {"event_type": "other"}},
+        {"type": "event", "event": {"event_type": "state_changed", "data": "bad"}},
+        {"type": "event", "event": {"event_type": "state_changed", "data": {}}},
+        {
+            "type": "event",
+            "event": {
+                "event_type": "state_changed",
+                "data": {"entity_id": "light.a", "old_state": []},
+            },
+        },
+    ]
+    assert all(HomeAssistantWebSocketAdapter.normalize(message) is None for message in invalid)
+
+
+async def test_subscriber_fails_closed_for_handshake_and_stops_pending_receive() -> None:
+    for messages in (
+        [{"type": "not_auth_required"}],
+        [
+            {"type": "auth_required"},
+            {"type": "auth_ok"},
+            {"type": "result", "id": 2, "success": True},
+        ],
+    ):
+        connection = ScriptedConnection(messages)
+        subscriber = HomeAssistantEventSubscriber(
+            "http://localhost:8123", new_token(), connector=ScriptedConnector([connection])
+        )
+        with pytest.raises(HouseholdError):
+            await subscriber._authenticate_and_subscribe(connection)
+
+    connection = ScriptedConnection([])
+    subscriber = HomeAssistantEventSubscriber(
+        "http://localhost:8123", new_token(), connector=ScriptedConnector([])
+    )
+    stop = asyncio.Event()
+    stop.set()
+    assert await subscriber._receive_or_stop(connection, stop) is None
+
+
+class RawSocket:
+    def __init__(self, value: object) -> None:
+        self.value = value
+        self.sent: list[str] = []
+
+    async def recv(self) -> object:
+        return self.value
+
+    async def send(self, value: str) -> None:
+        self.sent.append(value)
+
+
+async def test_websocket_json_boundary_and_missing_optional_transport(monkeypatch) -> None:
+    socket = RawSocket('{"type":"ok"}')
+    connection = _WebsocketsJsonConnection(socket)
+    await connection.send_json({"type": "auth", "access_token": "not-logged"})
+    assert socket.sent == ['{"type":"auth","access_token":"not-logged"}']
+    assert await connection.receive_json() == {"type": "ok"}
+    for value in (b"bytes", "[]", "{" + "x" * (2 * 1024 * 1024) + "}"):
+        with pytest.raises(ValueError):
+            await _WebsocketsJsonConnection(RawSocket(value)).receive_json()
+
+    import household_agent.integrations.home_assistant.websocket as websocket_module
+
+    monkeypatch.setattr(
+        websocket_module, "import_module", lambda _: (_ for _ in ()).throw(ImportError())
+    )
+    connector = websockets_connector("ws://localhost:8123/api/websocket", 1)
+    with pytest.raises(Exception, match="optional dependency"):
+        await anext(connector)
