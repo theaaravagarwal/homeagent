@@ -110,8 +110,8 @@ request. No cloud model adapter is enabled in this pass.
 ## Raspberry Pi posture
 
 The base process excludes the MCP SDK and ML frameworks. SpeechBrain/Torch are isolated in the
-optional `voice` extra. On this WSL2 x86_64 development machine, the full A–H verifier peaked at
-75.64 MiB RSS; this is not an ARM measurement and must be repeated on the chosen Pi. The intended
+optional `voice` extra. On this WSL2 x86_64 development machine, the latest full A–H verifier peaked
+at 107.45 MiB RSS; this is not an ARM measurement and must be repeated on the chosen Pi. The intended
 deployment keeps the Pi as the control plane and permits heavier inference on an explicitly
 approved LAN machine.
 

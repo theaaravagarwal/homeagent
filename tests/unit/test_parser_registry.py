@@ -107,3 +107,9 @@ def test_dynamic_validator_and_duplicate_tool_registration() -> None:
     assert registered.operation == "read" and arguments == {"validated": 4}
     with pytest.raises(ValueError):
         registry.register(tool)
+    registry.unregister("missing", owning_integration="home")
+    with pytest.raises(ValueError, match="ownership"):
+        registry.unregister("custom.read", owning_integration="wrong")
+    registry.unregister("custom.read", owning_integration="home")
+    with pytest.raises(HouseholdError):
+        registry.get("custom.read")

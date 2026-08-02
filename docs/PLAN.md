@@ -81,7 +81,7 @@ or microphone arrives. Current checklist:
   executable MCP disabled without strong isolation.
 - [x] Add master-key rotation, retention/erasure jobs, privacy-safe metrics, hardened appliance
   profiles, and repeatable ARM64 emulation gates.
-- [ ] Re-run clean-install, complete validation, secret/log inspection, and documentation audit.
+- [x] Re-run clean-install, complete validation, secret/log inspection, and documentation audit.
 
 ## Dependencies
 

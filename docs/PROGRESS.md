@@ -63,13 +63,13 @@ flows; public deployment; multi-home/high availability.
 - `uv run ruff format --check .`: pass (128 files already formatted).
 - `uv run ruff check .`: pass (`All checks passed!`).
 - `uv run mypy src`: pass (`Success: no issues found in 78 source files`).
-- `uv run pytest -q`: 173 passed in 20.22 seconds.
+- `uv run pytest -q`: 173 passed in 19.36 seconds.
 - `uv run pytest --cov=src/household_agent --cov-report=term-missing`: 173 passed in
-  31.71 seconds; 87.09% overall branch-aware coverage; configured 85% gate passed. One upstream
+  31.57 seconds; 87.14% overall branch-aware coverage; configured 85% gate passed. One upstream
   FastAPI/Starlette TestClient deprecation warning was emitted by the installed dependency set.
-- Critical coverage from the JSON report: policy engine 98%; privacy router 100%; confirmation
+- Critical coverage from the JSON report: policy engine 98%; privacy router 95%; confirmation
   service 100%; persistent policy service 100%; closed tool registry 100%; audit service 96%;
-  identity service 94.19% statement coverage (89.32% branch-inclusive).
+  identity service 89.32% branch-inclusive coverage.
 - `uv run python scripts/verify_backend.py`: Scenarios A–H all passed; audit chain valid with 49
   events; schema `0003_operational_lifecycle` current; fake model and simulated home ready.
 - `uv run python scripts/validate_packaging.py`: pass, twelve required packaging/source files found.
@@ -86,7 +86,11 @@ flows; public deployment; multi-home/high availability.
   migration, simulated home, fake model, and audit chain ready.
 - `uv run python scripts/measure_resources.py`: 107.45 MiB peak RSS on x86_64; not an ARM result.
 - Live isolated server with fake model and no Home Assistant: startup migrated a fresh database;
-  `/health`, `/ready`, and `/openapi.json` returned HTTP 200, then shutdown completed cleanly.
+  `/health`, `/ready`, and `/openapi.json` returned HTTP 200, the OpenAPI document contained 49
+  paths, and shutdown completed cleanly.
+- Explicit LAN-bind verification on `0.0.0.0:8787`: both loopback and
+  `http://10.0.0.65:8787/health` returned HTTP 200, and the LAN OpenAPI request returned all 49
+  paths. LAN exposure still requires the documented opt-in and host-firewall controls.
 - `household-agent doctor`: configuration/database/migration/home/audit ready, simulator active,
   Ollama honestly unavailable, deterministic voice ready, physical hardware simulated.
 - Audit-content inspection: 49 audit rows; zero matches for seeded email/injection text, fixture

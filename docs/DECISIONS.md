@@ -77,4 +77,6 @@ Primary references:
 - [NIST agent hijacking evaluation](https://www.nist.gov/news-events/news/2025/01/technical-blog-strengthening-ai-agent-hijacking-evaluations)
 - [NIST prompt-injection definition](https://csrc.nist.gov/glossary/term/prompt_injection)
 - [OWASP Top 10 for Agentic Applications](https://genai.owasp.org/)
+- [OWASP LLM01:2025 Prompt Injection](https://genai.owasp.org/llmrisk/llm01-prompt-injection/)
+- [RFC 7636: Proof Key for Code Exchange](https://www.rfc-editor.org/rfc/rfc7636)
 - [RFC 9700: OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700.html)
