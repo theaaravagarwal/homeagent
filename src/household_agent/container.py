@@ -2,6 +2,7 @@
 
 import asyncio
 from pathlib import Path
+from typing import TextIO
 from uuid import UUID, uuid4
 
 from household_agent.audit.service import AuditService
@@ -63,9 +64,15 @@ from household_agent.voice.service import SpeechBrainSpeakerEncoder, VoiceIdenti
 
 
 class Container:
-    def __init__(self, settings: Settings, *, model: ModelProvider | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        model: ModelProvider | None = None,
+        log_stream: TextIO | None = None,
+    ) -> None:
         self.settings = settings
-        configure_logging(settings.log_level, settings.log_json)
+        configure_logging(settings.log_level, settings.log_json, stream=log_stream)
         self.database = Database(settings.database_url)
         self.redactor = Redactor()
         state_path = Path(settings.state_directory)

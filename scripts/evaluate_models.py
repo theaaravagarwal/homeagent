@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import json
+import sys
 import tempfile
 from pathlib import Path
 
@@ -35,7 +36,8 @@ async def main_async(arguments: argparse.Namespace) -> int:
             log_level="ERROR",
             log_json=False,
         )
-        container = Container(settings)
+        # stdout is a JSON-only interface; diagnostics, including ERROR logs, use stderr.
+        container = Container(settings, log_stream=sys.stderr)
         await container.initialize()
         await container.seeder.seed(reset=True)
         try:
