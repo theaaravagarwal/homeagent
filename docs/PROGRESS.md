@@ -79,9 +79,9 @@ flows; public deployment; multi-home/high availability.
 ## Exact verification results (2026-08-02)
 
 - Python 3.12.13 on WSL2 x86_64; base A-H process peak RSS 96.93 MiB (not ARM evidence).
-- Private GitHub Actions run `30771781408` at commit `fd9615d` completed successfully: quality,
+- Private GitHub Actions run `30772627677` at commit `d8bcdb0` completed successfully: quality,
   AMD64 image build plus real `/health` startup smoke, and QEMU/Buildx ARM64 construction all passed.
-- CI formatting/lint/type results: 139 files formatted; Ruff clean; strict mypy clean across 83
+- CI formatting/lint/type results: 141 files formatted; Ruff clean; strict mypy clean across 83
   source files.
 - Final local tests: 241 passed with one upstream warning in 50.17 seconds; branch-aware total
   coverage 89.65%, above the configured 85% gate. Policy is 98%, privacy routing 95%, confirmation

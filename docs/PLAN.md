@@ -95,7 +95,7 @@ or microphone arrives. Current checklist:
   confirmation replay, migrations, and audit-chain integrity.
 - [ ] Complete live browser passkey registration/step-up ceremony (operator interaction required).
 - [ ] Complete live Home Assistant lab verification (local Docker daemon and owner token required).
-- [ ] Run the updated AMD64 container startup-health workflow after the final push.
+- [x] Run the updated AMD64 container startup-health workflow after the final push.
 
 ## Dependencies
 
