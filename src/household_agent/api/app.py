@@ -1,0 +1,741 @@
+"""FastAPI application and typed local API."""
+
+import base64
+import hashlib
+import time
+from collections import defaultdict, deque
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Annotated, Any
+from uuid import UUID, uuid4
+
+import structlog
+from fastapi import Depends, FastAPI, Header, Request, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select, text
+
+from household_agent import __version__
+from household_agent.api.schemas import (
+    CustomHttpInstall,
+    GrantCreate,
+    McpCandidateImport,
+    SafetyRuleCreate,
+    SetupBody,
+    ToolInvokeBody,
+    UserCreate,
+    UserUpdate,
+    VoiceAgentRequest,
+    VoiceEnrollmentBody,
+    VoiceIdentifyBody,
+)
+from household_agent.config import Settings, get_settings
+from household_agent.container import Container
+from household_agent.domain.enums import AuditEventType, SafetyProfileName, UserRole
+from household_agent.domain.schemas import (
+    AgentRequest,
+    AgentResponse,
+    CapabilityGrant,
+    ProblemDetail,
+    SafetyRule,
+    ToolInvocation,
+)
+from household_agent.errors import AuthenticationError, ErrorCode, HouseholdError
+from household_agent.hardware.onboarding import OnboardingPlanner
+from household_agent.identity.service import ActorContext
+from household_agent.integrations.extensions.mcp import McpReviewGateway
+from household_agent.persistence.database import (
+    HouseholdRow,
+    IntegrationRow,
+    RoomRow,
+    SessionRow,
+    UserRow,
+)
+from household_agent.security.sandbox import local_sandbox_capability
+from household_agent.voice.interfaces import AudioSample
+
+logger = structlog.get_logger()
+
+
+class ConfirmationDecisionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action_hash: str = Field(min_length=64, max_length=64)
+
+
+class RateLimiter:
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.requests: dict[str, deque[float]] = defaultdict(deque)
+
+    def check(self, key: str) -> bool:
+        now = time.monotonic()
+        bucket = self.requests[key]
+        while bucket and bucket[0] < now - 60:
+            bucket.popleft()
+        if len(bucket) >= self.limit:
+            return False
+        bucket.append(now)
+        return True
+
+
+def create_app(settings: Settings | None = None, *, container: Container | None = None) -> FastAPI:
+    configured = settings or get_settings()
+    services = container or Container(configured)
+    limiter = RateLimiter(configured.rate_limit_per_minute)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        await services.initialize()
+        yield
+        await services.close()
+
+    app = FastAPI(
+        title="Household Agent",
+        version=__version__,
+        description="Local-first household authority and agent orchestration backend",
+        lifespan=lifespan,
+    )
+    app.state.container = services
+
+    @app.middleware("http")
+    async def boundaries(request: Request, call_next: Any) -> Any:
+        requested_correlation = request.headers.get("x-correlation-id")
+        try:
+            correlation_id = (
+                str(UUID(requested_correlation)) if requested_correlation else str(uuid4())
+            )
+        except ValueError:
+            correlation_id = str(uuid4())
+        request.state.correlation_id = correlation_id
+        content_length = request.headers.get("content-length")
+        if content_length and int(content_length) > configured.request_limit_bytes:
+            return _problem(
+                ErrorCode.VALIDATION,
+                "request body is too large",
+                correlation_id,
+                413,
+            )
+        raw_key = request.headers.get(
+            "authorization", request.client.host if request.client else "local"
+        )
+        key = hashlib.sha256(raw_key.encode()).hexdigest()
+        if not limiter.check(key):
+            return _problem(ErrorCode.RATE_LIMIT, "rate limit exceeded", correlation_id, 429)
+        started = time.perf_counter()
+        response = await call_next(request)
+        response.headers["x-correlation-id"] = correlation_id
+        response.headers["x-response-time-ms"] = f"{(time.perf_counter() - started) * 1000:.2f}"
+        return response
+
+    @app.exception_handler(HouseholdError)
+    async def household_error(request: Request, exc: HouseholdError) -> JSONResponse:
+        return _problem(
+            exc.code,
+            exc.safe_message,
+            request.state.correlation_id,
+            exc.status_code,
+            exc.details,
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        return _problem(
+            ErrorCode.VALIDATION,
+            "request validation failed",
+            request.state.correlation_id,
+            422,
+            {"errors": exc.errors()},
+        )
+
+    @app.exception_handler(Exception)
+    async def internal_error(request: Request, exc: Exception) -> JSONResponse:
+        logger.error(
+            "unhandled_request_error",
+            error_type=type(exc).__name__,
+            correlation_id=request.state.correlation_id,
+        )
+        return _problem(
+            ErrorCode.INTERNAL,
+            "internal backend error",
+            request.state.correlation_id,
+            500,
+        )
+
+    async def actor_dependency(
+        authorization: Annotated[str | None, Header()] = None,
+    ) -> ActorContext:
+        if not authorization or not authorization.lower().startswith("bearer "):
+            raise AuthenticationError()
+        return await services.identity.authenticate_token(authorization.split(" ", 1)[1])
+
+    Actor = Annotated[ActorContext, Depends(actor_dependency)]
+
+    def require_root(actor: ActorContext) -> None:
+        if not actor.is_root:
+            raise HouseholdError(
+                ErrorCode.AUTHORIZATION, "household root access required", status_code=403
+            )
+
+    def require_feature(enabled: bool, name: str) -> None:
+        if not enabled:
+            raise HouseholdError(
+                ErrorCode.INTEGRATION_UNAVAILABLE,
+                f"{name} is disabled by configuration",
+                status_code=503,
+            )
+
+    async def audit_configuration(
+        actor: ActorContext,
+        category: str,
+        target_id: str | None = None,
+        **detail: Any,
+    ) -> None:
+        await services.audit.append(
+            actor.household_id,
+            AuditEventType.CONFIG_CHANGED,
+            actor_user_id=actor.user_id,
+            detail={"category": category, "target_id": target_id, **detail},
+        )
+
+    @app.get("/health", tags=["diagnostics"])
+    async def health() -> dict[str, Any]:
+        return {"status": "ok", "version": __version__}
+
+    @app.get("/ready", tags=["diagnostics"])
+    async def ready() -> Any:
+        try:
+            async with services.database.session() as session:
+                await session.execute(text("SELECT 1"))
+            home = await services.home.health()
+            if home.get("status") != "ready":
+                return JSONResponse(
+                    status_code=503,
+                    content={"status": "not_ready", "database": "ready", "home": home},
+                )
+            return {"status": "ready", "database": "ready", "home": home}
+        except Exception as exc:  # pragma: no cover - defensive readiness
+            return JSONResponse(
+                status_code=503,
+                content={"status": "not_ready", "error": type(exc).__name__},
+            )
+
+    @app.get("/version", tags=["diagnostics"])
+    async def version() -> dict[str, str]:
+        return {"version": __version__}
+
+    @app.post("/api/v1/setup", status_code=201, tags=["household"])
+    async def initial_setup(payload: SetupBody) -> dict[str, Any]:
+        household_id, root_id, token = await services.setup.create(
+            payload.household_name, payload.root_name, payload.root_slug
+        )
+        await services.audit.append(
+            household_id,
+            AuditEventType.CONFIG_CHANGED,
+            actor_user_id=root_id,
+            detail={"category": "initial_household_setup"},
+        )
+        return {
+            "household_id": str(household_id),
+            "root_user_id": str(root_id),
+            "root_bearer_token": token,
+            "token_notice": "This root token is shown once; store it outside conversations.",
+        }
+
+    @app.get("/api/v1/households", tags=["household"])
+    async def households(actor: Actor) -> list[dict[str, Any]]:
+        async with services.database.session() as session:
+            result = await session.execute(
+                select(HouseholdRow).where(HouseholdRow.id == str(actor.household_id))
+            )
+            rows = result.scalars().all()
+        return [{"id": row.id, "name": row.name, "root_user_id": row.root_user_id} for row in rows]
+
+    @app.get("/api/v1/users", tags=["household"])
+    async def users(actor: Actor) -> list[dict[str, Any]]:
+        async with services.database.session() as session:
+            result = await session.execute(
+                select(UserRow)
+                .where(UserRow.household_id == str(actor.household_id))
+                .order_by(UserRow.slug)
+            )
+            rows = result.scalars().all()
+        return [
+            {
+                "id": row.id,
+                "slug": row.slug,
+                "display_name": row.display_name,
+                "role": row.role,
+                "safety_profile": row.safety_profile,
+                "assigned_room_id": row.assigned_room_id,
+            }
+            for row in rows
+        ]
+
+    @app.post("/api/v1/users", status_code=201, tags=["household"])
+    async def create_user(payload: UserCreate, actor: Actor) -> dict[str, Any]:
+        require_root(actor)
+        if payload.role is UserRole.ROOT:
+            raise HouseholdError(
+                ErrorCode.CONFLICT, "a household has exactly one root user", status_code=409
+            )
+        if payload.assigned_room_id:
+            async with services.database.session() as session:
+                room = await session.get(RoomRow, str(payload.assigned_room_id))
+            if room is None or room.household_id != str(actor.household_id):
+                raise HouseholdError(
+                    ErrorCode.VALIDATION, "assigned room is invalid", status_code=422
+                )
+        user_id = uuid4()
+        async with services.database.session() as session:
+            session.add(
+                UserRow(
+                    id=str(user_id),
+                    household_id=str(actor.household_id),
+                    slug=payload.slug,
+                    display_name=payload.display_name,
+                    role=payload.role.value,
+                    assigned_room_id=str(payload.assigned_room_id)
+                    if payload.assigned_room_id
+                    else None,
+                    safety_profile=payload.safety_profile.value,
+                    enabled=True,
+                )
+            )
+        await audit_configuration(actor, "user_created", str(user_id), role=payload.role.value)
+        return {"id": str(user_id), **payload.model_dump(mode="json")}
+
+    @app.patch("/api/v1/users/{user_id}", tags=["household"])
+    async def update_user(user_id: UUID, payload: UserUpdate, actor: Actor) -> dict[str, Any]:
+        require_root(actor)
+        async with services.database.session() as session:
+            row = await session.get(UserRow, str(user_id))
+            if row is None or row.household_id != str(actor.household_id):
+                raise HouseholdError(ErrorCode.NOT_FOUND, "user not found", status_code=404)
+            if row.role == UserRole.ROOT.value and payload.role not in {None, UserRole.ROOT}:
+                raise HouseholdError(
+                    ErrorCode.CONFLICT,
+                    "root transfer is not supported by this API",
+                    status_code=409,
+                )
+            if payload.role is UserRole.ROOT and row.role != UserRole.ROOT.value:
+                raise HouseholdError(
+                    ErrorCode.CONFLICT, "a household has exactly one root user", status_code=409
+                )
+            values = payload.model_dump(exclude_unset=True)
+            for key, value in values.items():
+                if key in {"role", "safety_profile"} and value is not None:
+                    value = value.value
+                if key == "assigned_room_id" and value is not None:
+                    room = await session.get(RoomRow, str(value))
+                    if room is None or room.household_id != str(actor.household_id):
+                        raise HouseholdError(
+                            ErrorCode.VALIDATION, "assigned room is invalid", status_code=422
+                        )
+                    value = str(value)
+                setattr(row, key, value)
+        await audit_configuration(
+            actor,
+            "user_updated",
+            str(user_id),
+            fields=sorted(payload.model_dump(exclude_unset=True)),
+        )
+        return {"updated": True, "user_id": str(user_id)}
+
+    @app.get("/api/v1/rooms", tags=["home"])
+    async def rooms(actor: Actor) -> list[dict[str, Any]]:
+        return [
+            item.model_dump(mode="json")
+            for item in await services.home.list_rooms(actor.household_id)
+        ]
+
+    @app.get("/api/v1/devices", tags=["home"])
+    async def devices(actor: Actor) -> list[dict[str, Any]]:
+        return [
+            item.model_dump(mode="json")
+            for item in await services.home.list_devices(actor.household_id)
+        ]
+
+    @app.get("/api/v1/devices/{device_id}/state", tags=["home"])
+    async def device_state(device_id: UUID, actor: Actor) -> dict[str, Any]:
+        return (await services.home.get_device(actor.household_id, device_id)).model_dump(
+            mode="json"
+        )
+
+    @app.post("/api/v1/agent/requests", response_model=AgentResponse, tags=["agent"])
+    async def agent_request(payload: AgentRequest, actor: Actor) -> AgentResponse:
+        return await services.orchestrator.handle(payload, actor)
+
+    @app.get("/api/v1/sessions", tags=["identity"])
+    async def sessions(actor: Actor) -> list[dict[str, Any]]:
+        async with services.database.session() as session:
+            result = await session.execute(
+                select(SessionRow).where(SessionRow.household_id == str(actor.household_id))
+            )
+            rows = result.scalars().all()
+        return [
+            {"id": row.id, "user_id": row.user_id, "assurance": row.assurance, "source": row.source}
+            for row in rows
+        ]
+
+    @app.get("/api/v1/confirmations", tags=["confirmations"])
+    async def confirmations(actor: Actor) -> list[dict[str, Any]]:
+        values = await services.confirmations.get_pending(actor.household_id)
+        visible = [
+            item
+            for item in values
+            if actor.is_root
+            or item.requesting_user_id == actor.user_id
+            or (item.requesting_user_id is None and actor.role in item.eligible_approver_roles)
+        ]
+        return [item.model_dump(mode="json") for item in visible]
+
+    @app.post(
+        "/api/v1/confirmations/{confirmation_id}/approve",
+        response_model=AgentResponse,
+        tags=["confirmations"],
+    )
+    async def approve(
+        confirmation_id: UUID, body: ConfirmationDecisionBody, actor: Actor
+    ) -> AgentResponse:
+        return await services.orchestrator.approve_and_execute(
+            confirmation_id, actor, body.action_hash
+        )
+
+    @app.post(
+        "/api/v1/confirmations/{confirmation_id}/reject", status_code=204, tags=["confirmations"]
+    )
+    async def reject(confirmation_id: UUID, body: ConfirmationDecisionBody, actor: Actor) -> None:
+        await services.orchestrator.reject_confirmation(confirmation_id, actor, body.action_hash)
+
+    @app.get("/api/v1/audit", tags=["audit"])
+    async def audit(actor: Actor, limit: int = 100) -> list[dict[str, Any]]:
+        if actor.role not in {UserRole.ROOT, UserRole.SUPERUSER, UserRole.ADMINISTRATOR}:
+            raise HouseholdError(
+                ErrorCode.AUTHORIZATION, "administrator access required", status_code=403
+            )
+        return [
+            item.model_dump(mode="json")
+            for item in await services.audit.list(actor.household_id, limit)
+        ]
+
+    @app.get("/api/v1/audit/verify", tags=["audit"])
+    async def verify_audit(actor: Actor) -> dict[str, Any]:
+        if actor.role not in {UserRole.ROOT, UserRole.SUPERUSER, UserRole.ADMINISTRATOR}:
+            raise HouseholdError(
+                ErrorCode.AUTHORIZATION, "administrator access required", status_code=403
+            )
+        valid, count = await services.audit.verify_chain(actor.household_id)
+        return {"valid": valid, "events": count}
+
+    @app.get("/api/v1/models", tags=["integrations"])
+    async def model_health(actor: Actor) -> dict[str, Any]:
+        return await services.model.health()
+
+    @app.get("/api/v1/tools", tags=["integrations"])
+    async def tools(actor: Actor) -> list[dict[str, Any]]:
+        del actor
+        return [item.model_dump(mode="json") for item in services.registry.definitions()]
+
+    @app.post(
+        "/api/v1/tools/{tool_name}/invoke",
+        response_model=AgentResponse,
+        tags=["integrations"],
+    )
+    async def invoke_tool(tool_name: str, payload: ToolInvokeBody, actor: Actor) -> AgentResponse:
+        return await services.orchestrator.handle_invocation(
+            ToolInvocation(tool_name=tool_name, arguments=payload.arguments),
+            actor,
+            idempotency_key=payload.idempotency_key,
+        )
+
+    @app.get("/api/v1/skills", tags=["integrations"])
+    async def skills(actor: Actor) -> list[dict[str, Any]]:
+        del actor
+        return services.skills.list()
+
+    @app.post("/api/v1/skills/http", status_code=201, tags=["integrations"])
+    async def install_http(payload: CustomHttpInstall, actor: Actor) -> dict[str, Any]:
+        require_feature(configured.custom_http_integrations_enabled, "custom HTTP integrations")
+        integration_id = await services.extensions.install_http_for_review(
+            actor, payload.skill, payload.connector
+        )
+        await audit_configuration(
+            actor, "custom_integration_installed_for_review", str(integration_id)
+        )
+        return {"id": str(integration_id), "status": "needs_review"}
+
+    @app.post("/api/v1/skills/http/{integration_id}/enable", tags=["integrations"])
+    async def enable_http(integration_id: UUID, actor: Actor) -> dict[str, Any]:
+        require_feature(configured.custom_http_integrations_enabled, "custom HTTP integrations")
+        await services.extensions.review_and_enable(actor, integration_id)
+        await audit_configuration(actor, "custom_integration_enabled", str(integration_id))
+        return {"id": str(integration_id), "status": "ready"}
+
+    @app.get("/api/v1/mcp/status", tags=["integrations"])
+    async def mcp_status(actor: Actor) -> dict[str, Any]:
+        del actor
+        return {
+            "metadata_import": "available",
+            "execution": "disabled" if not configured.mcp_execution_enabled else "unimplemented",
+            "strong_sandbox": False,
+        }
+
+    @app.post("/api/v1/mcp/candidates/import", status_code=201, tags=["integrations"])
+    async def import_mcp_candidate(payload: McpCandidateImport, actor: Actor) -> dict[str, Any]:
+        require_root(actor)
+        if payload.server.enabled:
+            raise HouseholdError(
+                ErrorCode.VALIDATION,
+                "MCP execution is unavailable; import a disabled review candidate",
+                status_code=422,
+            )
+        candidate = McpReviewGateway.import_candidate(
+            payload.server.id,
+            payload.remote_name,
+            payload.description,
+            payload.input_schema,
+        )
+        await audit_configuration(
+            actor,
+            "mcp_metadata_imported_for_review",
+            candidate.schema_digest,
+            server_id=payload.server.id,
+        )
+        return {
+            **candidate.model_dump(mode="json"),
+            "execution_enabled": False,
+            "notice": "Metadata was normalized for review; no MCP process was started.",
+        }
+
+    @app.get("/api/v1/integrations/health", tags=["integrations"])
+    async def integration_health(actor: Actor) -> list[dict[str, Any]]:
+        async with services.database.session() as session:
+            result = await session.execute(
+                select(IntegrationRow).where(IntegrationRow.household_id == str(actor.household_id))
+            )
+            rows = result.scalars().all()
+        builtins = [
+            {
+                "id": row.id,
+                "name": row.name,
+                "kind": row.kind,
+                "status": row.status,
+                "enabled": row.enabled,
+            }
+            for row in rows
+        ]
+        custom = await services.extensions.health(actor.household_id)
+        existing = {item["id"] for item in custom}
+        return [item for item in builtins if item["id"] not in existing] + custom
+
+    @app.get("/api/v1/safety/profiles", tags=["policy"])
+    async def safety_profiles(actor: Actor) -> list[dict[str, Any]]:
+        del actor
+        descriptions = {
+            SafetyProfileName.CONVENIENT: (
+                "Trusted actions through Level 3 execute without prompts; Level 4 still "
+                "needs trusted-device assurance."
+            ),
+            SafetyProfileName.BALANCED: (
+                "Private reads are automatic; external writes and security actions require "
+                "confirmation."
+            ),
+            SafetyProfileName.STRICT: "Private reads and higher-risk actions require confirmation.",
+            SafetyProfileName.CUSTOM: "Balanced defaults plus root-authored per-tool rules.",
+            SafetyProfileName.GUEST: "Role-restricted shared home controls only.",
+            SafetyProfileName.SERVICE: "Explicit service grants only.",
+        }
+        return [
+            {"name": profile.value, "description": descriptions[profile]}
+            for profile in SafetyProfileName
+        ]
+
+    @app.get("/api/v1/safety/rules", tags=["policy"])
+    async def safety_rules(actor: Actor) -> list[dict[str, Any]]:
+        require_root(actor)
+        return [
+            item.model_dump(mode="json")
+            for item in await services.policy.list_rules(actor.household_id)
+        ]
+
+    @app.post("/api/v1/safety/rules", status_code=201, tags=["policy"])
+    async def create_safety_rule(payload: SafetyRuleCreate, actor: Actor) -> dict[str, Any]:
+        require_root(actor)
+        rule = SafetyRule(
+            household_id=actor.household_id,
+            **payload.model_dump(exclude_none=True),
+        )
+        await services.policy.add_rule(rule)
+        await audit_configuration(actor, "safety_rule_created", str(rule.id))
+        return rule.model_dump(mode="json")
+
+    @app.post("/api/v1/permissions/grants", status_code=201, tags=["policy"])
+    async def create_grant(payload: GrantCreate, actor: Actor) -> dict[str, Any]:
+        require_root(actor)
+        grant = CapabilityGrant(
+            household_id=actor.household_id,
+            **payload.model_dump(exclude_none=True),
+        )
+        await services.policy.add_grant(grant)
+        await audit_configuration(actor, "capability_grant_created", str(grant.id))
+        return grant.model_dump(mode="json")
+
+    @app.post("/api/v1/voice/profiles/{user_id}/enroll", status_code=201, tags=["voice"])
+    async def enroll_voice(
+        user_id: UUID, payload: VoiceEnrollmentBody, actor: Actor
+    ) -> dict[str, Any]:
+        require_feature(configured.voice_profiles_enabled, "voice profiles")
+        if actor.user_id != user_id and not actor.is_root:
+            raise HouseholdError(
+                ErrorCode.AUTHORIZATION, "users may enroll only their own voice", status_code=403
+            )
+        async with services.database.session() as session:
+            target = await session.get(UserRow, str(user_id))
+        if target is None or target.household_id != str(actor.household_id):
+            raise HouseholdError(ErrorCode.NOT_FOUND, "voice user not found", status_code=404)
+        if target.role == UserRole.CHILD.value and not actor.is_root:
+            raise HouseholdError(
+                ErrorCode.AUTHORIZATION,
+                "a child voice profile requires household-root enrollment",
+                status_code=403,
+            )
+        samples = [
+            AudioSample(
+                pcm_s16le=base64.b64decode(item, validate=True),
+                sample_rate_hz=payload.sample_rate_hz,
+                channels=payload.channels,
+            )
+            for item in payload.samples_base64
+        ]
+        profile_id = await services.voice.enroll(
+            actor.household_id,
+            user_id,
+            samples,
+            consent=payload.consent,
+            threshold=payload.threshold,
+        )
+        await services.consent.record(
+            actor.household_id,
+            user_id,
+            "voiceprint",
+            "development-v1",
+            granted=payload.consent,
+            evidence={"source": "local_api"},
+        )
+        await audit_configuration(actor, "voice_profile_enrolled", str(profile_id))
+        return {"profile_id": str(profile_id), "raw_audio_retained": False}
+
+    @app.post("/api/v1/voice/identify", tags=["voice"])
+    async def identify_voice(payload: VoiceIdentifyBody, actor: Actor) -> dict[str, Any]:
+        require_feature(configured.voice_profiles_enabled, "voice profiles")
+        sample = AudioSample(
+            pcm_s16le=base64.b64decode(payload.sample_base64, validate=True),
+            sample_rate_hz=payload.sample_rate_hz,
+            channels=payload.channels,
+        )
+        return (await services.voice.identify(actor.household_id, sample)).model_dump(mode="json")
+
+    @app.post("/api/v1/voice/requests", response_model=AgentResponse, tags=["voice"])
+    async def voice_request(payload: VoiceAgentRequest, actor: Actor) -> AgentResponse:
+        require_feature(configured.voice_profiles_enabled, "voice profiles")
+        if actor.role not in {UserRole.SERVICE, UserRole.ROOT}:
+            raise HouseholdError(
+                ErrorCode.AUTHORIZATION,
+                "voice request ingestion requires a satellite service token",
+                status_code=403,
+            )
+        sample = AudioSample(
+            pcm_s16le=base64.b64decode(payload.sample_base64, validate=True),
+            sample_rate_hz=payload.sample_rate_hz,
+            channels=payload.channels,
+        )
+        match = await services.voice.identify(actor.household_id, sample)
+        voice_actor = await services.identity.anonymous_service_actor(actor.household_id)
+        if match.user_id is not None:
+            from household_agent.domain.enums import IdentityAssurance
+
+            voice_actor = await services.identity.actor_for_user(
+                actor.household_id,
+                match.user_id,
+                assurance=IdentityAssurance.MEDIUM,
+                source="automatic_speaker_recognition",
+            )
+        return await services.orchestrator.handle(AgentRequest(text=payload.text), voice_actor)
+
+    @app.delete("/api/v1/voice/profiles/{user_id}", status_code=204, tags=["voice"])
+    async def delete_voice(user_id: UUID, actor: Actor) -> None:
+        require_feature(configured.voice_profiles_enabled, "voice profiles")
+        if actor.user_id != user_id and not actor.is_root:
+            raise HouseholdError(
+                ErrorCode.AUTHORIZATION, "users may delete only their own voice", status_code=403
+            )
+        await services.voice.delete(actor.household_id, user_id)
+        await audit_configuration(actor, "voice_profile_deleted", str(user_id))
+
+    @app.get("/api/v1/hardware/status", tags=["hardware"])
+    async def hardware_status(actor: Actor) -> dict[str, Any]:
+        del actor
+        return (await services.hardware.health()).model_dump(mode="json")
+
+    @app.get("/api/v1/hardware/onboarding", tags=["hardware"])
+    async def hardware_onboarding(actor: Actor) -> list[dict[str, Any]]:
+        del actor
+        return [item.model_dump(mode="json") for item in OnboardingPlanner.paths()]
+
+    @app.get("/api/v1/security/sandbox", tags=["diagnostics"])
+    async def sandbox_status(actor: Actor) -> dict[str, Any]:
+        require_root(actor)
+        return local_sandbox_capability().model_dump(mode="json")
+
+    @app.post("/api/v1/demo/reset", tags=["demo"])
+    async def demo_reset(actor: Actor) -> dict[str, Any]:
+        if not configured.demo_mode or not actor.is_root:
+            raise HouseholdError(ErrorCode.AUTHORIZATION, "demo root required", status_code=403)
+        tokens = await services.seeder.seed(reset=True)
+        await audit_configuration(actor, "demo_reset", str(actor.household_id))
+        return {"reset": True, "tokens_rotated": len(tokens)}
+
+    @app.websocket("/api/v1/events")
+    async def events(websocket: WebSocket) -> None:
+        token = websocket.query_params.get("token")
+        if not token:
+            await websocket.close(code=4401)
+            return
+        try:
+            actor = await services.identity.authenticate_token(token)
+        except HouseholdError:
+            await websocket.close(code=4401)
+            return
+        await websocket.accept()
+        try:
+            async for event in services.events.subscribe("*"):
+                if event.household_id == actor.household_id:
+                    await websocket.send_json(
+                        {
+                            "id": str(event.id),
+                            "type": event.type,
+                            "data": event.data,
+                            "created_at": event.created_at.isoformat(),
+                        }
+                    )
+        except WebSocketDisconnect:
+            return
+
+    return app
+
+
+def _problem(
+    code: ErrorCode,
+    message: str,
+    correlation_id: str,
+    status_code: int,
+    details: dict[str, Any] | None = None,
+) -> JSONResponse:
+    problem = ProblemDetail(
+        code=code.value,
+        message=message,
+        correlation_id=UUID(correlation_id),
+        details=details or {},
+    )
+    return JSONResponse(status_code=status_code, content=problem.model_dump(mode="json"))

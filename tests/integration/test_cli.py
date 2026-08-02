@@ -1,0 +1,101 @@
+import re
+from importlib import import_module
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from household_agent.cli.app import app
+from household_agent.config import clear_settings_cache
+
+runner = CliRunner()
+
+
+@pytest.fixture
+def cli_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    database = tmp_path / "cli.db"
+    monkeypatch.setenv("HOUSEHOLD_AGENT_DATABASE_URL", f"sqlite+aiosqlite:///{database}")
+    monkeypatch.setenv("HOUSEHOLD_AGENT_STATE_DIRECTORY", str(tmp_path / "state"))
+    monkeypatch.setenv("HOUSEHOLD_AGENT_MODEL_PROVIDER", "fake")
+    monkeypatch.setenv("HOUSEHOLD_AGENT_DEMO_MODE", "true")
+    monkeypatch.setenv("HOUSEHOLD_AGENT_LOG_JSON", "false")
+    monkeypatch.setenv("HOUSEHOLD_AGENT_BIND_HOST", "127.0.0.1")
+    monkeypatch.setenv("HOUSEHOLD_AGENT_ALLOW_LAN_BIND", "false")
+    clear_settings_cache()
+    yield database
+    clear_settings_cache()
+
+
+def test_cli_demo_chat_devices_confirmations_audit_and_doctor(cli_environment: Path) -> None:
+    seeded = runner.invoke(app, ["demo", "seed", "--reset"])
+    assert seeded.exit_code == 0, seeded.output
+    assert "Bearer tokens are shown once" in seeded.output
+
+    devices = runner.invoke(app, ["devices", "list"])
+    assert devices.exit_code == 0
+    assert "Front Door Lock" in devices.output
+    state = runner.invoke(app, ["devices", "state", "kitchen_lights"])
+    assert state.exit_code == 0 and "Kitchen Lights" in state.output
+
+    chat = runner.invoke(
+        app,
+        ["chat", "Set my bedroom lights to 31 percent", "--user", "aarav"],
+    )
+    assert chat.exit_code == 0 and '"status": "executed"' in chat.output
+    proposed = runner.invoke(app, ["chat", "Unlock the front door", "--user", "satellite"])
+    assert proposed.exit_code == 0 and "pending_confirmation" in proposed.output
+    confirmations = runner.invoke(app, ["confirmations", "list"])
+    assert confirmations.exit_code == 0
+    confirmation_id = re.search(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+        confirmations.output,
+    )
+    assert confirmation_id is not None
+    approved = runner.invoke(
+        app,
+        ["confirmations", "approve", confirmation_id.group(0), "--user", "root"],
+    )
+    assert approved.exit_code == 0 and '"status": "executed"' in approved.output
+
+    audit = runner.invoke(app, ["audit", "list", "--limit", "5"])
+    assert audit.exit_code == 0 and "action_executed" in audit.output
+    doctor = runner.invoke(app, ["doctor"])
+    assert doctor.exit_code == 0 and '"database": "ready"' in doctor.output
+    voice = runner.invoke(app, ["voice", "doctor"])
+    assert voice.exit_code == 0 and "core_voice_interfaces" in voice.output
+    scenario = runner.invoke(app, ["test-scenario", "a"])
+    assert scenario.exit_code == 0 and '"passed": true' in scenario.output
+
+
+def test_cli_setup_and_error_paths(cli_environment: Path) -> None:
+    setup = runner.invoke(app, ["setup", "--root-name", "Owner"])
+    assert setup.exit_code == 0
+    assert "Root bearer token (shown once)" in setup.output
+    duplicate = runner.invoke(app, ["setup", "--root-name", "Other"])
+    assert duplicate.exit_code == 1
+    unknown_device = runner.invoke(app, ["devices", "state", "missing"])
+    assert unknown_device.exit_code != 0
+
+
+def test_cli_serve_uses_validated_local_settings(
+    cli_environment: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    called: dict[str, object] = {}
+
+    def fake_run(application: str, **kwargs: object) -> None:
+        called["application"] = application
+        called.update(kwargs)
+
+    cli_module = import_module("household_agent.cli.app")
+    monkeypatch.setattr(cli_module.uvicorn, "run", fake_run)
+    result = runner.invoke(app, ["serve"])
+    assert result.exit_code == 0
+    assert called["application"] == "household_agent.main:app"
+    assert called["host"] == "127.0.0.1"
+    assert called["port"] == 8787
+
+
+def test_main_module_exports_fastapi_app() -> None:
+    from household_agent.main import app as fastapi_app
+
+    assert fastapi_app.title == "Household Agent"

@@ -1,0 +1,11 @@
+.git
+.venv
+.local
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.coverage
+htmlcov
+household-agent.db
+tests
+docs

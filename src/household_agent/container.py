@@ -1,0 +1,134 @@
+"""Application dependency container."""
+
+from pathlib import Path
+from uuid import uuid4
+
+from household_agent.audit.service import AuditService
+from household_agent.config import Settings
+from household_agent.domain.enums import PrivacyClass
+from household_agent.domain.schemas import ModelEndpoint
+from household_agent.hardware.onboarding import FakeSatelliteRegistry, SimulatedHardwareProvider
+from household_agent.identity.service import IdentityService
+from household_agent.identity.setup import HouseholdSetupService
+from household_agent.integrations.extensions.manager import ExtensionManager
+from household_agent.integrations.home_assistant.gateway import HomeAutomationGateway
+from household_agent.integrations.home_assistant.rest import HomeAssistantRestGateway
+from household_agent.integrations.oauth.service import OAuthService
+from household_agent.integrations.personal import PersonalIntegrationService
+from household_agent.logging import configure_logging
+from household_agent.models.gateway import FakeModelProvider, ModelProvider, OllamaProvider
+from household_agent.orchestration.events import EventBus
+from household_agent.orchestration.orchestrator import Orchestrator
+from household_agent.orchestration.parser import DeterministicParser
+from household_agent.persistence.database import Database
+from household_agent.policy.confirmation import ConfirmationService
+from household_agent.policy.privacy import PrivacyRouter
+from household_agent.policy.service import AuthorizationService
+from household_agent.security.consent import ConsentService
+from household_agent.security.redaction import Redactor
+from household_agent.security.secrets import EnvironmentSecretProvider, LocalKeyProvider
+from household_agent.simulation.home import SimulatedHomeGateway
+from household_agent.simulation.seed import DemoSeeder
+from household_agent.skills.builtin import built_in_manifests
+from household_agent.skills.manifest import SkillRegistry
+from household_agent.tools.registry import ToolRegistry, build_builtin_registry
+from household_agent.voice.service import VoiceIdentityService
+
+
+class Container:
+    def __init__(self, settings: Settings, *, model: ModelProvider | None = None) -> None:
+        self.settings = settings
+        configure_logging(settings.log_level, settings.log_json)
+        self.database = Database(settings.database_url)
+        self.redactor = Redactor()
+        key_path = Path(settings.state_directory) / "master.key"
+        self.keys = (
+            LocalKeyProvider.from_base64(settings.master_key)
+            if settings.master_key
+            else LocalKeyProvider.load_or_create(key_path)
+        )
+        self.secrets = EnvironmentSecretProvider()
+        self.events = EventBus()
+        self.audit = AuditService(self.database, self.redactor)
+        self.identity = IdentityService(self.database)
+        self.setup = HouseholdSetupService(self.database)
+        self.registry: ToolRegistry = build_builtin_registry()
+        self.skills = SkillRegistry(self.registry)
+        for manifest in built_in_manifests(self.registry):
+            self.skills.record_builtin(manifest)
+        self.extensions = ExtensionManager(self.database, self.skills, self.secrets, self.redactor)
+        self.policy = AuthorizationService(self.database)
+        self.privacy = PrivacyRouter()
+        self.confirmations = ConfirmationService(
+            self.database, ttl_seconds=settings.confirmation_ttl_seconds
+        )
+        self.home: HomeAutomationGateway
+        if settings.home_gateway == "home_assistant":
+            # Settings validation guarantees these values for this explicit profile.
+            assert settings.home_assistant_url is not None
+            assert settings.home_assistant_token is not None
+            self.home = HomeAssistantRestGateway(
+                settings.home_assistant_url,
+                settings.home_assistant_token,
+            )
+        else:
+            self.home = SimulatedHomeGateway(self.database, self.events)
+        self.personal = PersonalIntegrationService(self.database)
+        self.voice = VoiceIdentityService(self.database, self.keys, self.audit)
+        self.oauth = OAuthService(self.database, self.keys)
+        self.consent = ConsentService(self.database)
+        self.hardware = SimulatedHardwareProvider()
+        self.satellites = FakeSatelliteRegistry()
+        self.model = model or self._model_provider(settings)
+        self.model_endpoint = ModelEndpoint(
+            id=uuid4(),
+            name=settings.model_provider,
+            provider=settings.model_provider,
+            base_url=settings.ollama_url,
+            model_name=settings.model_name,
+            privacy_capability=(
+                PrivacyClass.LOCAL_NETWORK_ALLOWED
+                if settings.allow_lan_models
+                else PrivacyClass.LOCAL_ONLY
+            ),
+            enabled=True,
+        )
+        self.orchestrator = Orchestrator(
+            self.database,
+            self.identity,
+            self.registry,
+            DeterministicParser(),
+            self.policy,
+            self.privacy,
+            self.confirmations,
+            self.audit,
+            self.home,
+            self.personal,
+            self.model,
+            self.model_endpoint,
+            self.skills,
+            allow_lan_models=settings.allow_lan_models,
+        )
+        self.seeder = DemoSeeder(self.database)
+
+    async def initialize(self) -> None:
+        await self.database.create_schema()
+        if self.settings.custom_http_integrations_enabled:
+            await self.extensions.load_enabled()
+
+    async def close(self) -> None:
+        await self.extensions.close()
+        await self.database.close()
+
+    @staticmethod
+    def _model_provider(settings: Settings) -> ModelProvider:
+        if settings.model_provider == "fake":
+            return FakeModelProvider()
+        return OllamaProvider(
+            settings.ollama_url,
+            settings.model_name,
+            settings.model_timeout_seconds,
+            max_output_tokens=settings.model_max_output_tokens,
+            keep_alive=settings.ollama_keep_alive,
+            thinking=settings.ollama_thinking,
+        )

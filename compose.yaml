@@ -1,0 +1,21 @@
+services:
+  household-agent:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - household-agent-data:/data
+    environment:
+      HOUSEHOLD_AGENT_MODEL_PROVIDER: fake
+      HOUSEHOLD_AGENT_DEMO_MODE: "true"
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  household-agent-data:

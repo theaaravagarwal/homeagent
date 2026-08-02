@@ -1,0 +1,306 @@
+import base64
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+import httpx
+
+from household_agent.api.app import create_app
+from household_agent.config import Settings
+from household_agent.container import Container
+from household_agent.models.gateway import FakeModelProvider
+from household_agent.simulation.seed import DEMO_USERS
+from tests.conftest import SeededBackend
+
+
+@asynccontextmanager
+async def client_for(backend: SeededBackend) -> AsyncIterator[httpx.AsyncClient]:
+    app = create_app(backend.container.settings, container=backend.container)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            yield client
+
+
+def auth(backend: SeededBackend, user: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {backend.tokens[user]}"}
+
+
+async def test_health_readiness_auth_and_home_api(backend: SeededBackend) -> None:
+    async with client_for(backend) as client:
+        assert (await client.get("/health")).status_code == 200
+        ready = await client.get("/ready")
+        assert ready.status_code == 200 and ready.json()["status"] == "ready"
+        assert (await client.get("/version")).json()["version"] == "0.1.0"
+        assert (await client.get("/api/v1/rooms")).status_code == 401
+        rooms = await client.get("/api/v1/rooms", headers=auth(backend, "aarav"))
+        devices = await client.get("/api/v1/devices", headers=auth(backend, "aarav"))
+        assert len(rooms.json()) == 7
+        assert len(devices.json()) >= 14
+        device_id = devices.json()[0]["id"]
+        assert (
+            await client.get(f"/api/v1/devices/{device_id}/state", headers=auth(backend, "aarav"))
+        ).status_code == 200
+
+
+async def test_agent_api_and_structured_errors(backend: SeededBackend) -> None:
+    async with client_for(backend) as client:
+        response = await client.post(
+            "/api/v1/agent/requests",
+            headers=auth(backend, "aarav"),
+            json={"text": "Set my bedroom lights to 30 percent"},
+        )
+        assert response.status_code == 200
+        assert response.json()["status"] == "executed"
+        denied = await client.post(
+            "/api/v1/agent/requests",
+            headers=auth(backend, "guest"),
+            json={"text": "Read Aarav's email"},
+        )
+        assert denied.status_code == 403
+        assert denied.json()["code"] == "authorization_denial"
+        invalid = await client.post(
+            "/api/v1/agent/requests",
+            headers=auth(backend, "aarav"),
+            json={"text": ""},
+        )
+        assert invalid.status_code == 422
+        assert invalid.json()["code"] == "validation_error"
+
+
+async def test_confirmations_audit_models_and_integrations_api(
+    backend: SeededBackend,
+) -> None:
+    async with client_for(backend) as client:
+        proposed = await client.post(
+            "/api/v1/agent/requests",
+            headers=auth(backend, "satellite"),
+            json={"text": "Unlock the front door"},
+        )
+        assert proposed.status_code == 200
+        data = proposed.json()
+        assert data["status"] == "pending_confirmation"
+        pending = await client.get("/api/v1/confirmations", headers=auth(backend, "root"))
+        assert any(item["id"] == data["confirmation_id"] for item in pending.json())
+        approved = await client.post(
+            f"/api/v1/confirmations/{data['confirmation_id']}/approve",
+            headers=auth(backend, "root"),
+            json={"action_hash": data["data"]["action_hash"]},
+        )
+        assert approved.status_code == 200 and approved.json()["status"] == "executed"
+        audit = await client.get("/api/v1/audit", headers=auth(backend, "root"))
+        verify = await client.get("/api/v1/audit/verify", headers=auth(backend, "root"))
+        assert audit.status_code == 200 and audit.json()
+        assert verify.json()["valid"] is True
+        assert (
+            await client.get("/api/v1/models", headers=auth(backend, "root"))
+        ).status_code == 200
+        assert (
+            await client.get("/api/v1/integrations/health", headers=auth(backend, "root"))
+        ).status_code == 200
+
+
+async def test_root_user_and_policy_mutations(backend: SeededBackend) -> None:
+    async with client_for(backend) as client:
+        rooms = (await client.get("/api/v1/rooms", headers=auth(backend, "root"))).json()
+        created = await client.post(
+            "/api/v1/users",
+            headers=auth(backend, "root"),
+            json={
+                "slug": "trusted",
+                "display_name": "Trusted Adult",
+                "role": "superuser",
+                "assigned_room_id": rooms[0]["id"],
+                "safety_profile": "convenient",
+            },
+        )
+        assert created.status_code == 201
+        user_id = created.json()["id"]
+        updated = await client.patch(
+            f"/api/v1/users/{user_id}",
+            headers=auth(backend, "root"),
+            json={"safety_profile": "strict"},
+        )
+        assert updated.status_code == 200
+        forbidden_root = await client.post(
+            "/api/v1/users",
+            headers=auth(backend, "root"),
+            json={"slug": "secondroot", "display_name": "No", "role": "root"},
+        )
+        assert forbidden_root.status_code == 409
+        profiles = await client.get("/api/v1/safety/profiles", headers=auth(backend, "aarav"))
+        assert {item["name"] for item in profiles.json()} >= {"convenient", "balanced", "custom"}
+        rule = await client.post(
+            "/api/v1/safety/rules",
+            headers=auth(backend, "root"),
+            json={
+                "user_id": str(DEMO_USERS["aarav"]),
+                "tool_pattern": "email.send",
+                "effect": "allow",
+                "priority": 100,
+            },
+        )
+        assert rule.status_code == 201
+        grant = await client.post(
+            "/api/v1/permissions/grants",
+            headers=auth(backend, "root"),
+            json={"subject_role": "guest", "permission": "chores.*"},
+        )
+        assert grant.status_code == 201
+        assert (await client.get("/api/v1/safety/rules", headers=auth(backend, "root"))).json()
+
+
+async def test_voice_api_automatic_identity_and_level_four_boundary(
+    backend: SeededBackend,
+) -> None:
+    raw = bytes([7, 0]) * 1200
+    encoded = base64.b64encode(raw).decode()
+    async with client_for(backend) as client:
+        enrolled = await client.post(
+            f"/api/v1/voice/profiles/{DEMO_USERS['aarav']}/enroll",
+            headers=auth(backend, "aarav"),
+            json={"samples_base64": [encoded, encoded], "sample_rate_hz": 8000, "consent": True},
+        )
+        assert enrolled.status_code == 201
+        identified = await client.post(
+            "/api/v1/voice/identify",
+            headers=auth(backend, "satellite"),
+            json={"sample_base64": encoded, "sample_rate_hz": 8000},
+        )
+        assert identified.json()["user_id"] == str(DEMO_USERS["aarav"])
+        normal = await client.post(
+            "/api/v1/voice/requests",
+            headers=auth(backend, "satellite"),
+            json={
+                "sample_base64": encoded,
+                "sample_rate_hz": 8000,
+                "text": "Set my bedroom lights to 44 percent",
+            },
+        )
+        assert normal.json()["status"] == "executed"
+        root_raw = bytes([11, 0]) * 1200
+        root_encoded = base64.b64encode(root_raw).decode()
+        root_enrolled = await client.post(
+            f"/api/v1/voice/profiles/{DEMO_USERS['root']}/enroll",
+            headers=auth(backend, "root"),
+            json={
+                "samples_base64": [root_encoded, root_encoded],
+                "sample_rate_hz": 8000,
+                "consent": True,
+            },
+        )
+        assert root_enrolled.status_code == 201
+        security = await client.post(
+            "/api/v1/voice/requests",
+            headers=auth(backend, "satellite"),
+            json={
+                "sample_base64": root_encoded,
+                "sample_rate_hz": 8000,
+                "text": "Unlock the front door",
+            },
+        )
+        assert security.json()["status"] == "pending_confirmation"
+
+
+async def test_hardware_tools_skills_and_sandbox_diagnostics(backend: SeededBackend) -> None:
+    async with client_for(backend) as client:
+        headers = auth(backend, "root")
+        assert (await client.get("/api/v1/tools", headers=headers)).json()
+        skills = (await client.get("/api/v1/skills", headers=headers)).json()
+        assert {item["id"] for item in skills} >= {"home-control", "email-simulator"}
+        hardware = await client.get("/api/v1/hardware/status", headers=headers)
+        onboarding = await client.get("/api/v1/hardware/onboarding", headers=headers)
+        sandbox = await client.get("/api/v1/security/sandbox", headers=headers)
+        assert hardware.json()["status"] == "simulated"
+        assert len(onboarding.json()) >= 4
+        assert sandbox.json()["strong_isolation"] is False
+
+
+async def test_typed_tool_api_and_mcp_review_only_import(backend: SeededBackend) -> None:
+    async with client_for(backend) as client:
+        invoked = await client.post(
+            "/api/v1/tools/home.list_rooms/invoke",
+            headers=auth(backend, "aarav"),
+            json={"arguments": {}, "idempotency_key": "rooms-request-0001"},
+        )
+        assert invoked.status_code == 200
+        assert invoked.json()["status"] == "executed"
+        assert len(invoked.json()["data"]["rooms"]) == 7
+
+        candidate = await client.post(
+            "/api/v1/mcp/candidates/import",
+            headers=auth(backend, "root"),
+            json={
+                "server": {
+                    "id": "review_server",
+                    "transport": "stdio",
+                    "command": "reviewed-server-binary",
+                },
+                "remote_name": "read_status",
+                "description": "Candidate metadata only",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": False,
+                },
+            },
+        )
+        assert candidate.status_code == 201
+        assert candidate.json()["status"] == "needs_review"
+        assert candidate.json()["execution_enabled"] is False
+        status = await client.get("/api/v1/mcp/status", headers=auth(backend, "aarav"))
+        assert status.json()["execution"] == "disabled"
+        denied = await client.post(
+            "/api/v1/mcp/candidates/import",
+            headers=auth(backend, "aarav"),
+            json={
+                "server": {
+                    "id": "review_server_2",
+                    "transport": "stdio",
+                    "command": "reviewed-server-binary",
+                },
+                "remote_name": "read_status",
+                "input_schema": {"type": "object"},
+            },
+        )
+        assert denied.status_code == 403
+
+
+async def test_request_size_rate_limit_and_bad_correlation(tmp_path) -> None:
+    settings = Settings(
+        database_url=f"sqlite+aiosqlite:///{tmp_path / 'limits.db'}",
+        state_directory=tmp_path,
+        model_provider="fake",
+        test_mode=True,
+        request_limit_bytes=1024,
+        rate_limit_per_minute=2,
+    )
+    container = Container(settings, model=FakeModelProvider())
+    app = create_app(settings, container=container)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            first = await client.get("/health", headers={"x-correlation-id": "not-a-uuid"})
+            assert first.status_code == 200
+            assert first.headers["x-correlation-id"] != "not-a-uuid"
+            assert (await client.get("/health")).status_code == 200
+            assert (await client.get("/health")).status_code == 429
+    second_settings = settings.model_copy(
+        update={
+            "database_url": f"sqlite+aiosqlite:///{tmp_path / 'size.db'}",
+            "rate_limit_per_minute": 10,
+        }
+    )
+    second = Container(second_settings, model=FakeModelProvider())
+    second_app = create_app(second_settings, container=second)
+    async with second_app.router.lifespan_context(second_app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=second_app), base_url="http://test"
+        ) as client:
+            oversized = await client.post(
+                "/api/v1/setup",
+                headers={"content-length": "2000"},
+                content=b"{}",
+            )
+            assert oversized.status_code == 413

@@ -1,0 +1,118 @@
+# Implementation Plan
+
+## Current repository assessment
+
+The workspace was empty at implementation start. Its `.git` directory was an unusable empty
+placeholder, so there was no existing application or history to preserve. The environment provided
+Python 3.12.13, uv, WSL2 networking, and an Ollama CLI; the Ollama daemon was not running. The
+result is a new Python 3.12 modular monolith with no frontend framework.
+
+## Assumptions
+
+- Python 3.12 is the supported development and initial deployment baseline.
+- The base runtime targets a Pi-class control plane. Heavy speaker/model inference is optional and
+  may run on an explicitly approved private-LAN worker.
+- SQLite and an in-process event bus are sufficient for one local household in this pass.
+- The local OS account is trusted during development; OS compromise is outside application-level
+  protection.
+- A household has one root. Multiple trusted people can be convenient-profile superusers with
+  full household control, but private personal data remains separately scoped.
+- Physical commissioning, vendor accounts, and production UI are not acceptance dependencies.
+- Network adapters are permitted, but startup and mandatory tests must not depend on the network.
+
+## Proposed and implemented architecture
+
+A modular monolith contains configuration, identity, policy, privacy, confirmation, audit,
+persistence, tool/skill registry, central orchestration, provider interfaces, simulations, API,
+and CLI. External systems are behind typed gateways. High-frequency commands use deterministic
+handlers. Model fallback receives only the selected specialist's tool definitions and cannot
+execute them directly.
+
+Every executable action follows:
+
+1. resolved actor and assurance;
+2. closed-schema tool validation;
+3. deterministic resource authorization;
+4. registry-owned risk classification;
+5. privacy/model-routing decision;
+6. exact confirmation decision when required;
+7. bounded deterministic execution with timeout, retry, and idempotency binding; and
+8. redacted audit events.
+
+## Milestones and implementation checklist
+
+- [x] Repository/environment assessment and source-informed architecture plan
+- [x] Project configuration and all requested documentation
+- [x] Persistence, initial migration, setup, root/superuser, sessions, and demo seed
+- [x] Permission, risk, privacy, confirmation, redaction, and hash-chained audit services
+- [x] Simulated home, faults/events/idempotency, and deterministic commands
+- [x] Calendar, email, orders, memory, chores, and routine simulators
+- [x] Closed tool registry, declarative skill registry, fake/Ollama models, and orchestrator
+- [x] FastAPI API, structured errors, limits, WebSocket events, and Typer CLI
+- [x] Automatic voice, HTTP extension, MCP review, OAuth, hardware, consent, key, and packaging baselines
+- [x] Unit, integration, contract, security, and end-to-end tests
+- [x] Formatting, lint, strict mypy, coverage, A–H demo, packaging, build, and live health checks
+- [x] Final progress/completion audit
+
+## Dependencies
+
+Runtime dependencies are FastAPI, Pydantic v2/settings, SQLAlchemy 2, aiosqlite, Alembic, httpx,
+Typer, structlog, cryptography, and Uvicorn. Development adds pytest, pytest-asyncio, pytest-cov,
+respx, Ruff, and mypy. NumPy, SoundFile, SpeechBrain, Torch, and related ML packages are isolated in
+the optional `voice` extra. The MCP SDK is intentionally absent because execution is deferred.
+
+## Risks
+
+- Speaker recognition remains vulnerable to recordings, synthesis, noise, and false matches.
+- SQLite, the process, and the local key file cannot resist a privileged OS attacker.
+- Hash chaining detects ordinary mutation but a database administrator can rewrite the full chain.
+- Prompt-injection controls limit authority but do not solve adversarial model behavior.
+- Administrator-reviewed HTTPS connectors can intentionally send data off-machine.
+- No strong sandbox exists for administrator-installed executable skills or MCP processes.
+- Real Home Assistant entity mapping and Pi/ARM behavior remain unmeasured against physical devices.
+- SQLite write concurrency is appropriate for one household, not multi-home scale.
+
+## Testing strategy
+
+Tests use isolated temporary SQLite databases, deterministic fixture IDs, mocked HTTP transports,
+fake models/audio, and clean seed/reset paths. Contracts cover models, home gateways, tools, and
+skills. Security tests cover cross-user access, injection, unknown/extra tools, arbitrary paths,
+URLs, shell/SQL-like data, confirmation mutation/replay/expiry, secret redaction, size limits, and
+rate limits. End-to-end tests automate Scenarios A–H. No mandatory test contacts a live provider.
+
+Quality targets are at least 85% overall coverage and at least 95% for permissions/policy,
+confirmation, privacy routing, and tool validation.
+
+## Acceptance criteria
+
+- API and CLI start locally with simulator + SQLite and no external service.
+- Demo household, seven rooms, users/roles, and devices seed deterministically.
+- Common home commands and personal agenda work without an LLM.
+- Fake model supports structured proposal, refusal, malformed, timeout, and injection cases.
+- Ollama and Home Assistant adapters exist and fail honestly when unavailable.
+- Every tool is typed, registry-risked, policy-checked, privacy-routed, and audited.
+- Custom safety profiles/rules and explicit grants work; Level 4 remains trusted-device bound.
+- Automatic voice identity works in simulation without requiring a spoken user name.
+- Confirmations are exact, expiring, immutable, one-use, and replay-resistant.
+- Calendar/email/order/memory/chores/routine simulations enforce ownership.
+- Prompt-injection fixtures cannot acquire unrelated authority.
+- Declarative custom integrations pass through the same authority pipeline.
+- Scenarios A–H, lint, formatting, strict types, build, and coverage gates pass.
+
+## Deferred work
+
+- Production web/mobile UI and passkey/trusted-phone interaction design.
+- Live microphone capture, wake-word/STT/TTS engines, satellite enrollment, and biometric-quality
+  speaker provider selection/measurement on ARM.
+- Published Raspberry Pi/Home Assistant images and hardware-specific tuning.
+- Physical Matter, HomeKit, Bluetooth, Thread, lock, garage, and alarm commissioning.
+- Provider-specific OAuth and real Gmail/Microsoft/other personal integrations.
+- Explicitly consented cloud model providers.
+- Purchases, payments, banking, and financial execution.
+- Kernel/container sandboxing for executable third-party skills and MCP execution.
+- Hardware-backed master keys, verified boot, production biometric/legal/retention flows.
+- Multi-home, multi-region, public-cloud, and high-availability operation.
+
+Each deferred hardware/security area has a typed contract, honest unavailable/fake provider,
+diagnostic, onboarding description, or packaging skeleton so later work can extend rather than
+replace the backend.

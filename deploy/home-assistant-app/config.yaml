@@ -1,0 +1,23 @@
+name: Household Agent (development baseline)
+version: 0.1.0
+slug: household_agent
+description: Local household authority and assistant backend
+url: https://github.com/example/household-agent
+arch:
+  - aarch64
+  - amd64
+  - armv7
+startup: application
+boot: auto
+init: false
+ingress: true
+ingress_port: 8787
+panel_icon: mdi:account-supervisor-circle
+homeassistant_api: true
+map:
+  - addon_config:rw
+options:
+  model_provider: fake
+schema:
+  model_provider: list(fake|ollama)
+stage: experimental

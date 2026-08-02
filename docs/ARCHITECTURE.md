@@ -1,0 +1,104 @@
+# Architecture
+
+## Execution path and trust boundaries
+
+Interfaces and future voice satellites submit requests to the modular monolith. The API resolves a
+bearer/service identity; the voice ingress may replace the service actor with a medium-assurance
+speaker match. A deterministic parser handles common commands. Otherwise, a central orchestrator
+selects one bounded specialist tool set and calls an eligible local model.
+
+The resulting typed invocation passes through the closed registry, resource resolver,
+authorization service, registry-owned risk, privacy router, confirmation service, executor, and
+audit service. A model never receives a database handle, secret provider, arbitrary URL, shell,
+filesystem path, SQL, Home Assistant token, OAuth token, alarm code, or execution reference.
+
+## Modules
+
+- `identity`: token/session actors, automatic speaker evidence, root/superuser distinction.
+- `policy`: roles, ownership, grants, customizable safety effects, immutable Level-4 boundary.
+- `tools` and `skills`: closed schemas, fixed metadata, reviewed declarative extensions.
+- `orchestration`: deterministic intents, specialist selection, model normalization, execution.
+- `simulation`: persistent home, state events, faults, delays, exact idempotency, A–H scenarios.
+- `integrations`: Home Assistant, personal simulators, HTTP extensions, MCP review, OAuth baseline.
+- `voice` and `hardware`: hardware-neutral contracts and deterministic development providers.
+- `audit` and `security`: redaction, encryption abstractions, consent, sandbox capability report.
+- `api` and `cli`: developer surfaces only; no production UI.
+
+## Authority and convenience
+
+Each household has one root. Multiple trusted family members can be `superuser` with the
+`convenient` profile. That is the low-friction full-household-control preset: supported Level 0–3
+actions execute automatically, while Level 4 needs trusted-device assurance. Superuser does not
+implicitly merge private mail/calendar/memory. Root may cross that boundary, and every such read
+gets a dedicated audit event.
+
+Rules can select an exact user, named profile, tool glob, or resource tag. Grants can select a user
+or role, permission glob, resource type, exact opaque ID, expiry, and explicit denial. Structural
+ownership, argument validation, action-hash binding, and audit cannot be disabled by a rule.
+
+## Model routing
+
+`NO_LLM_REQUIRED` tools bypass models. Loopback Ollama is eligible for `LOCAL_ONLY`. Private-LAN
+Ollama requires `allow_lan_models=true`; `handle_locally=true` overrides that opt-in per request.
+External Ollama endpoints are rejected, and future external providers remain disabled. The Pi is
+therefore a control plane first; a LAN workstation can optionally do heavier inference.
+
+Specialist boundaries are prefix-based home, calendar, email, orders, memory, chores, and routine
+tool sets. Email retrieval never equips the model with home-security tools. Custom declarative
+tools can be invoked through the typed API after review and grants; automatic model discovery of
+arbitrary skills is deliberately not enabled.
+
+## Home automation
+
+`HomeAutomationGateway` has simulated and Home Assistant REST implementations. The simulator is
+the complete local demo. The REST adapter authenticates with a configured token, lists/reads
+mapped entities, and maps only an approved operation allowlist into Home Assistant services. The
+WebSocket baseline constructs authentication/subscription messages and normalizes `state_changed`
+events; a reconnecting live transport is deferred.
+
+Matter, HomeKit, Thread, and Bluetooth remain owned by future Home Assistant deployment. Typed
+onboarding paths distinguish Matter multi-fabric sharing from destructive HomeKit migration and
+re-bridging.
+
+## Personal data and untrusted content
+
+Calendar, email, order, and memory rows carry an owner opaque ID. Policy rejects cross-user private
+reads before any data reaches a model. Email bodies and calendar descriptions return structured
+`trust=untrusted` envelopes with injection indicators. Order extraction is deterministic and never
+turns embedded content into authority.
+
+Memory supports private, selected-users, household, and expiring session-only scopes. Session-only
+items currently use a short TTL rather than a durable session foreign key; exact session binding is
+a documented follow-up.
+
+## Custom integration baseline
+
+Declarative HTTP manifests fix scheme, host, port, paths, methods, allowed fields, secrets,
+timeouts, response sizes, tool risk, privacy, and permission before enablement. Redirects are off.
+Secrets resolve only inside the connector and results are redacted/untrusted. All invocations still
+use the normal authority pipeline.
+
+MCP server/tool metadata can be normalized into `needs_review` candidates. No process starts, no
+HTTP server is contacted, and there is intentionally no execute method. This prevents a review
+baseline from being confused with a production sandbox.
+
+## Persistence, events, and observability
+
+SQLite stores durable state and an Alembic revision marker. The in-process event bus publishes
+simulated state changes to an authenticated WebSocket. Audit events use redacted canonical JSON and
+a per-household previous-hash chain. IDs cover requests, actions, tools, confirmations, sessions,
+and audit correlations; API responses expose correlation and timing headers.
+
+The chain is tamper-evident, not tamper-proof: a privileged database attacker can rebuild it.
+Confirmation payloads and idempotency keys are independently bound to canonical action hashes.
+
+## Deployment and Pi baseline
+
+The same package has localhost, container, and Home Assistant app profiles. The base dependency set
+contains no ML framework or MCP runtime. Optional SpeechBrain is lazily isolated in the `voice`
+extra. Docker runs non-root, read-only, with dropped capabilities; systemd has basic hardening. The
+Home Assistant app skeleton is explicitly experimental.
+
+The A–H verifier measured 75.64 MiB peak RSS on WSL2 x86_64. That supports the lightweight control-
+plane direction but is not a Raspberry Pi result. CPU, latency, thermals, SD/NVMe wear, and ARM
+speaker inference must be measured on the selected board.

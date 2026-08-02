@@ -1,0 +1,232 @@
+"""Encrypted local speaker-profile enrollment and automatic identification."""
+
+import hashlib
+import json
+import math
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
+
+from sqlalchemy import select
+
+from household_agent.audit.service import AuditService
+from household_agent.domain.enums import AuditEventType, SpeakerMatchStatus
+from household_agent.domain.schemas import IdentityEvidence, SpeakerMatch
+from household_agent.errors import AuthorizationError, ErrorCode, HouseholdError, NotFoundError
+from household_agent.persistence.database import Database, UserRow, VoiceProfileRow
+from household_agent.security.secrets import MasterKeyProvider
+from household_agent.voice.interfaces import AudioSample, SpeakerEncoder
+
+
+def _normalize(values: list[float]) -> list[float]:
+    magnitude = math.sqrt(sum(value * value for value in values))
+    if magnitude == 0:
+        raise ValueError("speaker embedding has zero magnitude")
+    return [value / magnitude for value in values]
+
+
+def cosine_similarity(left: list[float], right: list[float]) -> float:
+    if len(left) != len(right) or not left:
+        raise ValueError("speaker embeddings have incompatible dimensions")
+    left_normalized = _normalize(left)
+    right_normalized = _normalize(right)
+    return sum(a * b for a, b in zip(left_normalized, right_normalized, strict=True))
+
+
+class DeterministicSpeakerEncoder:
+    """Test/demo encoder; deterministic and deliberately not a biometric-quality model."""
+
+    name = "deterministic-demo"
+    embedding_dimensions = 64
+
+    async def encode(self, audio: AudioSample) -> list[float]:
+        audio.validate()
+        digest = hashlib.sha512(
+            audio.pcm_s16le
+            + audio.sample_rate_hz.to_bytes(4, "little")
+            + audio.channels.to_bytes(1, "little")
+        ).digest()
+        return _normalize([(value - 127.5) / 127.5 for value in digest])
+
+    async def health(self) -> dict[str, object]:
+        return {
+            "status": "ready",
+            "provider": self.name,
+            "biometric_quality": False,
+            "dimensions": self.embedding_dimensions,
+        }
+
+
+class SpeechBrainSpeakerEncoder:
+    """Optional ARM/LAN baseline loaded lazily so the Pi control plane stays small."""
+
+    name = "speechbrain-optional"
+    embedding_dimensions = 192
+
+    async def encode(self, audio: AudioSample) -> list[float]:
+        audio.validate()
+        raise HouseholdError(
+            ErrorCode.INTEGRATION_UNAVAILABLE,
+            "SpeechBrain runtime is an optional voice extra and is not configured",
+            status_code=503,
+        )
+
+    async def health(self) -> dict[str, object]:
+        try:
+            import speechbrain  # type: ignore[import-not-found]  # noqa: F401
+        except ImportError:
+            return {"status": "disabled", "provider": self.name, "optional_extra": "voice"}
+        return {"status": "needs_configuration", "provider": self.name}
+
+
+class VoiceIdentityService:
+    def __init__(
+        self,
+        database: Database,
+        keys: MasterKeyProvider,
+        audit: AuditService,
+        encoder: SpeakerEncoder | None = None,
+    ) -> None:
+        self.database = database
+        self.keys = keys
+        self.audit = audit
+        self.encoder = encoder or DeterministicSpeakerEncoder()
+
+    async def enroll(
+        self,
+        household_id: UUID,
+        user_id: UUID,
+        samples: list[AudioSample],
+        *,
+        consent: bool,
+        threshold: float = 0.92,
+    ) -> UUID:
+        if not consent:
+            raise AuthorizationError("explicit voice-profile consent is required")
+        if not 0.5 <= threshold <= 1:
+            raise ValueError("speaker threshold must be between 0.5 and 1")
+        if not 2 <= len(samples) <= 10:
+            raise ValueError("voice enrollment requires 2 to 10 samples")
+        async with self.database.session() as session:
+            user = await session.get(UserRow, str(user_id))
+        if user is None or user.household_id != str(household_id):
+            raise NotFoundError("enrollment user not found")
+        embeddings = [await self.encoder.encode(sample) for sample in samples]
+        centroid = _normalize(
+            [
+                sum(embedding[index] for embedding in embeddings) / len(embeddings)
+                for index in range(len(embeddings[0]))
+            ]
+        )
+        associated = self._associated_data(household_id, user_id)
+        encrypted = self.keys.encrypt(
+            json.dumps(centroid, separators=(",", ":")).encode(),
+            associated_data=associated,
+        )
+        profile_id = uuid4()
+        now = datetime.now(UTC)
+        async with self.database.session() as session:
+            result = await session.execute(
+                select(VoiceProfileRow).where(VoiceProfileRow.user_id == str(user_id))
+            )
+            row = result.scalar_one_or_none()
+            if row is None:
+                session.add(
+                    VoiceProfileRow(
+                        id=str(profile_id),
+                        household_id=str(household_id),
+                        user_id=str(user_id),
+                        provider=self.encoder.name,
+                        encrypted_embedding=encrypted,
+                        key_version=self.keys.key_version,
+                        threshold=threshold,
+                        enabled=True,
+                        consent_at=now,
+                    )
+                )
+            else:
+                profile_id = UUID(row.id)
+                row.provider = self.encoder.name
+                row.encrypted_embedding = encrypted
+                row.key_version = self.keys.key_version
+                row.threshold = threshold
+                row.enabled = True
+                row.consent_at = now
+        return profile_id
+
+    async def identify(self, household_id: UUID, sample: AudioSample) -> SpeakerMatch:
+        probe = await self.encoder.encode(sample)
+        async with self.database.session() as session:
+            result = await session.execute(
+                select(VoiceProfileRow).where(
+                    VoiceProfileRow.household_id == str(household_id),
+                    VoiceProfileRow.enabled.is_(True),
+                )
+            )
+            rows = result.scalars().all()
+        scores: dict[UUID, float] = {}
+        thresholds: dict[UUID, float] = {}
+        for row in rows:
+            enrolled_user_id = UUID(row.user_id)
+            plaintext = self.keys.decrypt(
+                row.encrypted_embedding,
+                associated_data=self._associated_data(household_id, enrolled_user_id),
+            )
+            enrolled = [float(value) for value in json.loads(plaintext)]
+            scores[enrolled_user_id] = max(-1.0, min(1.0, cosine_similarity(probe, enrolled)))
+            thresholds[enrolled_user_id] = row.threshold
+        ordered = sorted(scores.items(), key=lambda item: item[1], reverse=True)
+        status = SpeakerMatchStatus.UNKNOWN
+        user_id: UUID | None = None
+        confidence = ordered[0][1] if ordered else 0
+        if ordered and confidence >= thresholds[ordered[0][0]]:
+            if len(ordered) > 1 and confidence - ordered[1][1] < 0.05:
+                status = SpeakerMatchStatus.AMBIGUOUS
+            else:
+                status = SpeakerMatchStatus.RECOGNIZED
+                user_id = ordered[0][0]
+        match = SpeakerMatch(
+            status=status,
+            user_id=user_id,
+            confidence=max(0, confidence),
+            candidates={key: max(0, value) for key, value in ordered[:3]},
+            provider=self.encoder.name,
+        )
+        await self.audit.append(
+            household_id,
+            AuditEventType.VOICE_IDENTITY,
+            actor_user_id=user_id,
+            detail={
+                "status": status.value,
+                "confidence_bucket": round(max(0, confidence), 1),
+                "provider": self.encoder.name,
+                "profiles_considered": len(rows),
+            },
+        )
+        return match
+
+    async def evidence(self, household_id: UUID, sample: AudioSample) -> IdentityEvidence:
+        match = await self.identify(household_id, sample)
+        return IdentityEvidence(
+            source="speaker_recognition",
+            likely_user_id=match.user_id,
+            confidence=match.confidence,
+            assurance="medium" if match.status is SpeakerMatchStatus.RECOGNIZED else "low",
+            metadata={"status": match.status.value, "provider": match.provider},
+        )
+
+    async def delete(self, household_id: UUID, user_id: UUID) -> None:
+        async with self.database.session() as session:
+            result = await session.execute(
+                select(VoiceProfileRow).where(
+                    VoiceProfileRow.household_id == str(household_id),
+                    VoiceProfileRow.user_id == str(user_id),
+                )
+            )
+            row = result.scalar_one_or_none()
+            if row is None:
+                raise NotFoundError("voice profile not found")
+            await session.delete(row)
+
+    @staticmethod
+    def _associated_data(household_id: UUID, user_id: UUID) -> bytes:
+        return f"voice-profile:{household_id}:{user_id}".encode()

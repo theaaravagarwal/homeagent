@@ -1,0 +1,261 @@
+import asyncio
+
+import httpx
+import pytest
+
+from household_agent.domain.enums import PrivacyClass, RiskLevel
+from household_agent.domain.schemas import ToolInvocation
+from household_agent.errors import ErrorCode, HouseholdError
+from household_agent.integrations.extensions.http import (
+    DeclarativeHttpConnector,
+    HttpConnectorManifest,
+    HttpOperation,
+)
+from household_agent.integrations.oauth.service import OAuthProviderManifest
+from household_agent.security.secrets import SecretProvider
+from household_agent.simulation.seed import DEMO_HOUSEHOLD_ID, DEMO_USERS
+from household_agent.skills.manifest import (
+    NetworkDestination,
+    SkillManifest,
+    SkillToolManifest,
+)
+from tests.conftest import SeededBackend
+
+
+class FixtureSecrets(SecretProvider):
+    def get(self, reference: str) -> str:
+        if reference != "weather_key":
+            raise KeyError(reference)
+        return "private-connector-token"
+
+
+def http_manifests() -> tuple[SkillManifest, HttpConnectorManifest]:
+    connector = HttpConnectorManifest(
+        id="weather_custom",
+        base_url="http://localhost:9876",
+        auth_secret_reference="weather_key",
+        operations=[
+            HttpOperation(
+                name="forecast",
+                method="GET",
+                path="/forecast",
+                query_fields={"city"},
+            )
+        ],
+    )
+    schema = {
+        "type": "object",
+        "properties": {"city": {"type": "string", "minLength": 1, "maxLength": 100}},
+        "required": ["city"],
+        "additionalProperties": False,
+    }
+    skill = SkillManifest(
+        id="weather_custom",
+        name="Private weather service",
+        version="1.0.0",
+        description="Reviewed local weather connector",
+        tools=[
+            SkillToolManifest(
+                name="weather_custom.forecast",
+                description="Read a forecast",
+                input_schema=schema,
+                required_permission="weather.read",
+                risk_level=RiskLevel.PUBLIC_READ,
+                privacy_class=PrivacyClass.NO_LLM_REQUIRED,
+                read_only=True,
+                operation="forecast",
+                resource_tags={"untrusted_content"},
+            )
+        ],
+        required_permissions={"weather.read"},
+        required_secrets={"weather_key"},
+        network_destinations=[NetworkDestination(scheme="http", host="localhost", port=9876)],
+    )
+    return skill, connector
+
+
+async def test_declarative_http_fixed_request_and_redacted_untrusted_result() -> None:
+    _, manifest = http_manifests()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url == httpx.URL("http://localhost:9876/forecast?city=Seattle")
+        assert request.headers["Authorization"] == "Bearer private-connector-token"
+        return httpx.Response(
+            200,
+            json={"forecast": "sunny", "contact": "person@example.com"},
+        )
+
+    connector = DeclarativeHttpConnector(
+        manifest, FixtureSecrets(), transport=httpx.MockTransport(handler)
+    )
+    try:
+        result = await connector.execute("forecast", {"city": "Seattle"})
+        assert result["trust"] == "untrusted"
+        assert result["data"]["contact"] == "[REDACTED]"
+        with pytest.raises(HouseholdError):
+            await connector.execute("forecast", {"city": "Seattle", "url": "http://evil"})
+        with pytest.raises(HouseholdError):
+            await connector.execute("unknown", {})
+    finally:
+        await connector.close()
+
+
+async def test_extension_review_enable_and_manifest_binding(backend: SeededBackend) -> None:
+    root = await backend.container.identity.demo_actor("root")
+    skill, connector = http_manifests()
+    integration_id = await backend.container.extensions.install_http_for_review(
+        root, skill, connector
+    )
+    await backend.container.extensions.review_and_enable(root, integration_id)
+    assert backend.container.skills.can_execute(skill.id)
+    health = await backend.container.extensions.health(DEMO_HOUSEHOLD_ID)
+    assert health[0]["enabled"] is True
+    guest = await backend.container.identity.demo_actor("guest")
+    with pytest.raises(HouseholdError) as forbidden:
+        await backend.container.extensions.install_http_for_review(guest, skill, connector)
+    assert forbidden.value.code is ErrorCode.AUTHORIZATION
+
+
+async def test_reviewed_custom_skill_executes_only_through_policy_pipeline(
+    backend: SeededBackend,
+) -> None:
+    schema = {
+        "type": "object",
+        "properties": {"topic": {"type": "string", "maxLength": 60}},
+        "required": ["topic"],
+        "additionalProperties": False,
+    }
+    skill = SkillManifest(
+        id="family_notes",
+        name="Family notes connector",
+        version="1.0.0",
+        description="Test executor supplied by a reviewed local integration",
+        tools=[
+            SkillToolManifest(
+                name="family_notes.lookup",
+                description="Look up a family note",
+                input_schema=schema,
+                required_permission="notes.read",
+                risk_level=RiskLevel.PUBLIC_READ,
+                privacy_class=PrivacyClass.NO_LLM_REQUIRED,
+                read_only=True,
+                operation="lookup",
+                resource_tags={"untrusted_content"},
+            )
+        ],
+        required_permissions={"notes.read"},
+    )
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    async def executor(operation: str, arguments: dict[str, object]) -> dict[str, object]:
+        calls.append((operation, arguments))
+        return {"note": "fixture result", "trust": "untrusted"}
+
+    backend.container.skills.install_for_review(skill)
+    backend.container.skills.enable(skill.id, executor)  # type: ignore[arg-type]
+    root = await backend.container.identity.demo_actor("root")
+    response = await backend.container.orchestrator.handle_invocation(
+        ToolInvocation(tool_name="family_notes.lookup", arguments={"topic": "bins"}),
+        root,
+    )
+    assert response.status.value == "executed"
+    assert calls == [("lookup", {"topic": "bins"})]
+    with pytest.raises(HouseholdError) as invalid:
+        await backend.container.orchestrator.handle_invocation(
+            ToolInvocation(
+                tool_name="family_notes.lookup",
+                arguments={"topic": "bins", "url": "https://attacker.invalid"},
+            ),
+            root,
+        )
+    assert invalid.value.code is ErrorCode.VALIDATION
+
+
+async def test_custom_tool_timeout_is_enforced_outside_the_executor(
+    backend: SeededBackend,
+) -> None:
+    tool = SkillToolManifest(
+        name="slow_local.read",
+        description="Deliberately slow fixture",
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        required_permission="slow.read",
+        risk_level=RiskLevel.PUBLIC_READ,
+        privacy_class=PrivacyClass.NO_LLM_REQUIRED,
+        read_only=True,
+        operation="read",
+        timeout_seconds=0.01,
+        max_retries=0,
+        resource_tags={"untrusted_content"},
+    )
+    skill = SkillManifest(
+        id="slow_local",
+        name="Slow local fixture",
+        version="1.0.0",
+        description="Timeout contract fixture",
+        tools=[tool],
+        required_permissions={"slow.read"},
+    )
+
+    async def slow_executor(operation: str, arguments: dict[str, object]) -> dict[str, object]:
+        del operation, arguments
+        await asyncio.sleep(0.1)
+        return {"unexpected": True}
+
+    backend.container.skills.install_for_review(skill)
+    backend.container.skills.enable(skill.id, slow_executor)  # type: ignore[arg-type]
+    root = await backend.container.identity.demo_actor("root")
+    with pytest.raises(HouseholdError) as timed_out:
+        await backend.container.orchestrator.handle_invocation(
+            ToolInvocation(tool_name="slow_local.read", arguments={}), root
+        )
+    assert timed_out.value.code is ErrorCode.TIMEOUT
+
+
+async def test_oauth_pkce_state_encrypted_token_and_replay(backend: SeededBackend) -> None:
+    manifest = OAuthProviderManifest(
+        id="demo_calendar",
+        authorization_endpoint="https://accounts.example.test/authorize",
+        token_endpoint="https://accounts.example.test/token",
+        client_id="local-client",
+        scopes=("calendar.read",),
+    )
+    started = await backend.container.oauth.start(
+        DEMO_HOUSEHOLD_ID,
+        DEMO_USERS["aarav"],
+        manifest,
+        "http://127.0.0.1:8787/oauth/callback",
+    )
+    assert "code_challenge_method=S256" in started.authorization_url
+    credential_id = await backend.container.oauth.complete(
+        manifest, state=started.state, code="valid-demo-code"
+    )
+    token_set = await backend.container.oauth.load_for_connector(credential_id, "demo_calendar")
+    assert token_set.granted_scopes == ("calendar.read",)
+    with pytest.raises(HouseholdError) as replay:
+        await backend.container.oauth.complete(
+            manifest, state=started.state, code="valid-demo-code"
+        )
+    assert replay.value.code is ErrorCode.AUTHENTICATION
+    with pytest.raises(HouseholdError):
+        await backend.container.oauth.complete(
+            manifest, state="invalid-state", code="valid-demo-code"
+        )
+
+
+def test_http_and_oauth_manifests_reject_untrusted_origins() -> None:
+    with pytest.raises(ValueError):
+        HttpConnectorManifest(
+            id="bad_http",
+            base_url="http://example.com",
+            operations=[HttpOperation(name="read", method="GET", path="/x")],
+        )
+    with pytest.raises(ValueError):
+        HttpOperation(name="read", method="GET", path="/../secrets")
+    with pytest.raises(ValueError):
+        OAuthProviderManifest(
+            id="bad_oauth",
+            authorization_endpoint="http://example.com/authorize",
+            token_endpoint="http://example.com/token",
+            client_id="x",
+            scopes=("read",),
+        )

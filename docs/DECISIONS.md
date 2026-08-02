@@ -1,0 +1,45 @@
+# Architecture Decisions and Sources
+
+Sources were rechecked against primary/official documentation on 2026-08-02. They inform the
+architecture; they are not claims that deferred physical/provider integrations have been tested.
+
+1. **Home Assistant is the future device substrate.** Its official REST API uses bearer-authenticated
+   JSON and its WebSocket API supports authenticated event subscriptions. The backend therefore
+   exposes constrained internal operations rather than raw administrator services.
+2. **Models propose; policy executes.** NIST describes indirect prompt injection/agent hijacking as
+   malicious instructions embedded in ingested data. OWASP recommends least privilege and human or
+   policy approval for high-risk actions. Authorization is therefore outside prompts.
+3. **Root and superuser differ.** Several people can receive convenient full household control,
+   while one root retains audited break-glass access to another member's private data.
+4. **Voice is automatic identity evidence.** Home Assistant's official voice pipeline separates
+   wake word, STT, intent, and TTS. Speaker matching is an additional local evidence provider, not
+   Level-4 authentication.
+5. **Pi-class base, optional inference.** The base package excludes ML frameworks; the Pi is the
+   authority/control plane and may route heavier inference to an opted-in LAN endpoint.
+6. **MCP is interoperability metadata, not local authorization.** MCP uses JSON Schema and its
+   security guidance emphasizes scoped authorization and secure token handling. Imported metadata
+   is reviewed and reclassified locally; execution waits for a strong sandbox.
+7. **OAuth uses Authorization Code + PKCE.** RFC 9700 requires PKCE for public clients and recommends
+   it broadly. Provider tokens remain inside the connector/credential layer.
+8. **Matter and HomeKit need separate onboarding.** Home Assistant documents Matter multi-fabric
+   sharing. HomeKit Device and HomeKit Bridge are separate controller/bridge paths and can require
+   re-pairing, so the onboarding baseline does not promise Apple Home database import.
+9. **Bluetooth reach is a Home Assistant concern.** Official Home Assistant documentation supports
+   remote adapters/ESPHome proxies, so the butler backend records topology/health rather than
+   owning radio drivers.
+
+Primary references:
+
+- [Home Assistant REST API](https://developers.home-assistant.io/docs/api/rest/)
+- [Home Assistant WebSocket API](https://developers.home-assistant.io/docs/api/websocket/)
+- [Home Assistant Assist pipelines](https://developers.home-assistant.io/docs/voice/pipelines/)
+- [Home Assistant Matter integration](https://www.home-assistant.io/integrations/matter)
+- [Home Assistant HomeKit Device](https://www.home-assistant.io/integrations/homekit_controller)
+- [Home Assistant HomeKit Bridge](https://www.home-assistant.io/integrations/homekit/)
+- [Home Assistant Bluetooth and remote adapters](https://www.home-assistant.io/integrations/bluetooth)
+- [MCP specification overview](https://modelcontextprotocol.io/specification/2025-11-25/basic)
+- [MCP security best practices](https://modelcontextprotocol.io/docs/tutorials/security/security_best_practices)
+- [NIST agent hijacking evaluation](https://www.nist.gov/news-events/news/2025/01/technical-blog-strengthening-ai-agent-hijacking-evaluations)
+- [NIST prompt-injection definition](https://csrc.nist.gov/glossary/term/prompt_injection)
+- [OWASP Top 10 for Agentic Applications](https://genai.owasp.org/)
+- [RFC 9700: OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700.html)

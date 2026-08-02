@@ -1,0 +1,89 @@
+import asyncio
+import math
+from uuid import uuid4
+
+import pytest
+
+from household_agent.domain.schemas import AudioInputSource
+from household_agent.errors import HouseholdError
+from household_agent.skills.validation import compile_object_validator
+from household_agent.voice.interfaces import (
+    AudioSample,
+    FakeAudioSource,
+    FakeSpeechToTextProvider,
+    FakeWakeWordDetector,
+)
+from household_agent.voice.service import DeterministicSpeakerEncoder, cosine_similarity
+
+
+def sample(value: int = 3) -> AudioSample:
+    return AudioSample(pcm_s16le=bytes([value, 0]) * 800, sample_rate_hz=8000)
+
+
+def test_audio_validation_and_fake_pipeline() -> None:
+    audio = sample()
+    audio.validate(maximum_seconds=1)
+    source = FakeAudioSource(AudioInputSource(kind="fixture"), audio)
+
+    async def run() -> None:
+        captured = await source.capture()
+        wake = await FakeWakeWordDetector().detect(source.descriptor, captured)
+        transcript = await FakeSpeechToTextProvider("hello").transcribe(captured)
+        assert wake is not None and wake.wake_word == "hey butler"
+        assert transcript.text == "hello"
+        assert (
+            await FakeWakeWordDetector(detected=False).detect(source.descriptor, captured) is None
+        )
+
+    asyncio.run(run())
+    with pytest.raises(ValueError):
+        AudioSample(pcm_s16le=b"\x01", sample_rate_hz=16000).validate()
+
+
+def test_deterministic_speaker_encoder_and_cosine() -> None:
+    async def run() -> None:
+        encoder = DeterministicSpeakerEncoder()
+        first = await encoder.encode(sample(2))
+        same = await encoder.encode(sample(2))
+        other = await encoder.encode(sample(9))
+        assert math.isclose(cosine_similarity(first, same), 1)
+        assert cosine_similarity(first, other) < 0.92
+        assert (await encoder.health())["biometric_quality"] is False
+
+    asyncio.run(run())
+    with pytest.raises(ValueError):
+        cosine_similarity([1.0], [1.0, 2.0])
+
+
+def test_closed_json_schema_validator() -> None:
+    schema = {
+        "type": "object",
+        "properties": {
+            "room_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+            "level": {"type": "integer", "minimum": 0, "maximum": 100},
+        },
+        "required": ["level"],
+        "additionalProperties": False,
+    }
+    validate = compile_object_validator(schema)
+    assert validate({"room_id": str(uuid4()), "level": 50})["level"] == 50
+    with pytest.raises(HouseholdError):
+        validate({"level": 101})
+    with pytest.raises(HouseholdError):
+        validate({"level": 20, "shell": "id"})
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "object", "additionalProperties": True, "properties": {}},
+        {"type": "object", "properties": {}, "required": ["missing"]},
+        {"type": "object", "properties": {}, "additionalProperties": False, "$ref": "https://x"},
+        {"type": "object", "properties": {}, "additionalProperties": False, "oneOf": []},
+    ],
+)
+def test_schema_compiler_rejects_unsafe_or_unsupported_features(
+    schema: dict[str, object],
+) -> None:
+    with pytest.raises(ValueError):
+        compile_object_validator(schema)

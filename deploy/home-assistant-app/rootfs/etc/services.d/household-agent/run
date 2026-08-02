@@ -1,0 +1,7 @@
+#!/usr/bin/with-contenv bashio
+export HOUSEHOLD_AGENT_DEPLOYMENT_PROFILE=home_assistant_addon
+export HOUSEHOLD_AGENT_BIND_HOST=0.0.0.0
+export HOUSEHOLD_AGENT_STATE_DIRECTORY=/config
+export HOUSEHOLD_AGENT_DATABASE_URL=sqlite+aiosqlite:////config/household-agent.db
+export HOUSEHOLD_AGENT_MODEL_PROVIDER="$(bashio::config 'model_provider')"
+exec household-agent serve

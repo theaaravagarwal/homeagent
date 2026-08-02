@@ -1,0 +1,167 @@
+"""Persisted review/enable workflow for declarative custom integrations."""
+
+from typing import Any
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4
+
+from sqlalchemy import select
+
+from household_agent.domain.enums import IntegrationStatus
+from household_agent.errors import AuthorizationError, ErrorCode, HouseholdError, NotFoundError
+from household_agent.identity.service import ActorContext
+from household_agent.integrations.extensions.http import (
+    DeclarativeHttpConnector,
+    HttpConnectorManifest,
+)
+from household_agent.persistence.database import Database, IntegrationRow
+from household_agent.security.redaction import Redactor
+from household_agent.security.secrets import SecretProvider
+from household_agent.skills.manifest import SkillManifest, SkillRegistry
+
+
+class ExtensionManager:
+    def __init__(
+        self,
+        database: Database,
+        skills: SkillRegistry,
+        secrets: SecretProvider,
+        redactor: Redactor,
+    ) -> None:
+        self.database = database
+        self.skills = skills
+        self.secrets = secrets
+        self.redactor = redactor
+        self._connectors: dict[str, DeclarativeHttpConnector] = {}
+
+    async def install_http_for_review(
+        self,
+        actor: ActorContext,
+        skill: SkillManifest,
+        connector: HttpConnectorManifest,
+    ) -> UUID:
+        if not actor.is_root:
+            raise AuthorizationError("only the household root may install custom integrations")
+        self._validate_pair(skill, connector)
+        digest = self.skills.install_for_review(skill)
+        integration_id = uuid4()
+        async with self.database.session() as session:
+            session.add(
+                IntegrationRow(
+                    id=str(integration_id),
+                    household_id=str(actor.household_id),
+                    name=skill.name,
+                    kind="declarative_http",
+                    config={
+                        "skill": skill.model_dump(mode="json"),
+                        "connector": connector.model_dump(mode="json"),
+                    },
+                    status="needs_review",
+                    enabled=False,
+                    schema_digest=digest,
+                    reviewed_by_user_id=None,
+                )
+            )
+        return integration_id
+
+    async def review_and_enable(self, actor: ActorContext, integration_id: UUID) -> None:
+        if not actor.is_root:
+            raise AuthorizationError("only the household root may enable custom integrations")
+        async with self.database.session() as session:
+            row = await session.get(IntegrationRow, str(integration_id))
+            if row is None or row.household_id != str(actor.household_id):
+                raise NotFoundError("custom integration not found")
+            if row.enabled:
+                raise HouseholdError(
+                    ErrorCode.CONFLICT, "custom integration is already enabled", status_code=409
+                )
+            skill, connector = self._parse(row.config)
+            self._validate_pair(skill, connector)
+            if row.schema_digest != skill.digest():
+                raise HouseholdError(
+                    ErrorCode.CONFLICT, "skill manifest changed after installation", status_code=409
+                )
+            runtime = DeclarativeHttpConnector(connector, self.secrets, redactor=self.redactor)
+            self.skills.enable(skill.id, runtime.execute)
+            self._connectors[skill.id] = runtime
+            row.enabled = True
+            row.status = IntegrationStatus.READY.value
+            row.reviewed_by_user_id = str(actor.user_id)
+
+    async def load_enabled(self) -> None:
+        async with self.database.session() as session:
+            result = await session.execute(
+                select(IntegrationRow).where(
+                    IntegrationRow.kind == "declarative_http",
+                    IntegrationRow.enabled.is_(True),
+                )
+            )
+            rows = result.scalars().all()
+        for row in rows:
+            skill, connector = self._parse(row.config)
+            if skill.id in self._connectors:
+                continue
+            self.skills.install_for_review(skill)
+            runtime = DeclarativeHttpConnector(connector, self.secrets, redactor=self.redactor)
+            self.skills.enable(skill.id, runtime.execute)
+            self._connectors[skill.id] = runtime
+
+    async def health(self, household_id: UUID) -> list[dict[str, Any]]:
+        async with self.database.session() as session:
+            result = await session.execute(
+                select(IntegrationRow).where(
+                    IntegrationRow.household_id == str(household_id),
+                    IntegrationRow.kind == "declarative_http",
+                )
+            )
+            rows = result.scalars().all()
+        output: list[dict[str, Any]] = []
+        for row in rows:
+            skill = str(row.config.get("skill", {}).get("id", "unknown"))
+            runtime = self._connectors.get(skill)
+            runtime_health = await runtime.health() if runtime else {"status": row.status}
+            output.append(
+                {
+                    "id": row.id,
+                    "name": row.name,
+                    "enabled": row.enabled,
+                    "schema_digest": row.schema_digest,
+                    "runtime": runtime_health,
+                }
+            )
+        return output
+
+    async def close(self) -> None:
+        for connector in self._connectors.values():
+            await connector.close()
+        self._connectors.clear()
+
+    @staticmethod
+    def _parse(config: dict[str, Any]) -> tuple[SkillManifest, HttpConnectorManifest]:
+        return (
+            SkillManifest.model_validate(config["skill"]),
+            HttpConnectorManifest.model_validate(config["connector"]),
+        )
+
+    @staticmethod
+    def _validate_pair(skill: SkillManifest, connector: HttpConnectorManifest) -> None:
+        if skill.id != connector.id:
+            raise ValueError("skill and connector IDs must match")
+        if skill.built_in:
+            raise ValueError("custom integration cannot claim built-in status")
+        operations = {operation.name for operation in connector.operations}
+        undeclared = {tool.operation for tool in skill.tools} - operations
+        if undeclared:
+            raise ValueError(f"skill references unknown HTTP operations: {sorted(undeclared)}")
+        if any("untrusted_content" not in tool.resource_tags for tool in skill.tools):
+            raise ValueError("custom HTTP tool results must be tagged as untrusted content")
+        parsed = urlsplit(str(connector.base_url))
+        declared_destinations = {
+            (destination.scheme, destination.host, destination.port)
+            for destination in skill.network_destinations
+        }
+        expected = (parsed.scheme, parsed.hostname or "", parsed.port)
+        if expected not in declared_destinations:
+            raise ValueError("connector origin must exactly match a declared network destination")
+        required = {connector.auth_secret_reference} if connector.auth_secret_reference else set()
+        if required != skill.required_secrets:
+            raise ValueError("connector and skill secret declarations must exactly match")

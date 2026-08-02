@@ -1,0 +1,114 @@
+"""Typed application settings."""
+
+from functools import lru_cache
+from ipaddress import ip_address
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlparse
+
+from pydantic import Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from household_agent.domain.enums import PrivacyClass
+
+
+class Settings(BaseSettings):
+    """Runtime configuration, populated from HOUSEHOLD_AGENT_* variables."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="HOUSEHOLD_AGENT_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    environment: str = "development"
+    deployment_profile: Literal["local", "container", "home_assistant_addon"] = "local"
+    database_url: str = "sqlite+aiosqlite:///./household-agent.db"
+    bind_host: str = "127.0.0.1"
+    bind_port: int = Field(default=8787, ge=1, le=65535)
+    allow_lan_bind: bool = False
+    demo_mode: bool = True
+    test_mode: bool = False
+    model_provider: str = "ollama"
+    model_name: str = "qwen3:4b"
+    ollama_url: str = "http://127.0.0.1:11434"
+    model_timeout_seconds: float = Field(default=20.0, gt=0, le=300)
+    model_max_output_tokens: int = Field(default=512, ge=32, le=8192)
+    ollama_keep_alive: str = "10m"
+    ollama_thinking: bool = False
+    home_gateway: Literal["simulated", "home_assistant"] = "simulated"
+    home_assistant_url: str | None = None
+    home_assistant_token: str | None = None
+    master_key: str | None = None
+    state_directory: Path = Path(".local")
+    log_level: str = "INFO"
+    log_json: bool = True
+    request_limit_bytes: int = Field(default=65_536, ge=1024, le=10_485_760)
+    rate_limit_per_minute: int = Field(default=60, ge=1, le=10_000)
+    privacy_default: PrivacyClass = PrivacyClass.LOCAL_ONLY
+    voice_session_seconds: int = Field(default=300, ge=10, le=86_400)
+    confirmation_ttl_seconds: int = Field(default=300, ge=10, le=86_400)
+    allow_lan_models: bool = False
+    cloud_models_enabled: bool = False
+    custom_http_integrations_enabled: bool = True
+    mcp_execution_enabled: bool = False
+    voice_profiles_enabled: bool = True
+
+    @model_validator(mode="after")
+    def local_bind_by_default(self) -> "Settings":
+        if (
+            self.bind_host in {"0.0.0.0", "::"}  # noqa: S104
+            and self.deployment_profile == "local"
+            and not self.allow_lan_bind
+        ):
+            raise ValueError(
+                "wildcard bind requires allow_lan_bind=true or an explicit container/add-on profile"
+            )
+        if self.home_gateway == "home_assistant" and (
+            not self.home_assistant_url or not self.home_assistant_token
+        ):
+            raise ValueError(
+                "Home Assistant gateway requires both URL and token environment settings"
+            )
+        if self.model_provider == "ollama":
+            hostname = urlparse(self.ollama_url).hostname or ""
+            loopback = hostname in {"localhost", "127.0.0.1", "::1"}
+            private_lan = False
+            try:
+                address = ip_address(hostname)
+                loopback = loopback or address.is_loopback
+                private_lan = address.is_private and not address.is_loopback
+            except ValueError:
+                pass
+            if private_lan and not self.allow_lan_models:
+                raise ValueError("LAN Ollama endpoints require allow_lan_models=true")
+            if not loopback and not private_lan:
+                raise ValueError("Ollama must be a loopback or explicitly enabled LAN endpoint")
+        return self
+
+    @field_validator("ollama_url")
+    @classmethod
+    def validate_ollama_url(cls, value: str) -> str:
+        if not value.startswith(("http://", "https://")):
+            raise ValueError("Ollama URL must be HTTP(S)")
+        return value.rstrip("/")
+
+    @field_validator("home_assistant_url")
+    @classmethod
+    def validate_home_assistant_url(cls, value: str | None) -> str | None:
+        if value is None or value == "":
+            return None
+        if not value.startswith(("http://", "https://")):
+            raise ValueError("Home Assistant URL must be HTTP(S)")
+        return value.rstrip("/")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+def clear_settings_cache() -> None:
+    get_settings.cache_clear()
