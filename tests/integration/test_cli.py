@@ -117,6 +117,27 @@ def test_doctor_does_not_probe_custom_integration_origins(
     assert '"network_probe": "not_run"' not in doctor.output
 
 
+def test_local_soak_exercises_bounded_reliability_baseline(cli_environment: Path) -> None:
+    result = runner.invoke(app, ["soak", "--requests", "6", "--concurrency", "2"])
+    assert result.exit_code == 0, result.output
+    assert '"passed": true' in result.output
+    assert '"confirmation_replay": "rejected"' in result.output
+    assert '"rate_limit": "enforced"' in result.output
+    assert '"restart_persistence": "passed"' in result.output
+
+
+def test_local_soak_refuses_non_simulated_gateway(
+    cli_environment: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOUSEHOLD_AGENT_HOME_GATEWAY", "home_assistant")
+    monkeypatch.setenv("HOUSEHOLD_AGENT_HOME_ASSISTANT_URL", "https://example.invalid")
+    monkeypatch.setenv("HOUSEHOLD_AGENT_HOME_ASSISTANT_TOKEN", "not-a-real-token")
+    clear_settings_cache()
+    result = runner.invoke(app, ["soak"])
+    assert result.exit_code != 0
+    assert "simulated home gateway" in result.output
+
+
 def test_cli_encrypted_backup_and_restore(cli_environment: Path, tmp_path: Path) -> None:
     seeded = runner.invoke(app, ["demo", "seed", "--reset"])
     assert seeded.exit_code == 0, seeded.output

@@ -13,11 +13,12 @@ import uvicorn
 from sqlalchemy import select, text
 
 from household_agent import __version__
+from household_agent.api.rate_limit import RateLimiter
 from household_agent.config import get_settings
 from household_agent.container import Container
-from household_agent.domain.enums import AuditEventType, UserRole
+from household_agent.domain.enums import ActionStatus, AuditEventType, UserRole
 from household_agent.domain.schemas import AgentRequest, ToolInvocation
-from household_agent.errors import HouseholdError
+from household_agent.errors import ErrorCode, HouseholdError
 from household_agent.identity.service import ActorContext
 from household_agent.persistence.backup import BackupError
 from household_agent.persistence.database import ConfirmationRow, IntegrationRow
@@ -422,6 +423,141 @@ def doctor() -> None:
             typer.echo(json.dumps(report, indent=2))
         finally:
             await container.close()
+
+    asyncio.run(run())
+
+
+@app.command()
+def soak(
+    requests: Annotated[int, typer.Option("--requests", min=1, max=200)] = 20,
+    concurrency: Annotated[int, typer.Option("--concurrency", min=1, max=20)] = 4,
+) -> None:
+    """Run a bounded, local-only reliability exercise against the demo simulator."""
+    if concurrency > requests:
+        raise typer.BadParameter("--concurrency cannot exceed --requests")
+
+    async def run() -> None:
+        settings = get_settings()
+        if not settings.demo_mode or settings.home_gateway != "simulated":
+            raise typer.BadParameter("soak requires demo mode with the simulated home gateway")
+        container = await _container()
+        restarted: Container | None = None
+        try:
+            await container.seeder.seed(reset=False)
+            root = await container.identity.demo_actor("root")
+            service = await container.identity.anonymous_service_actor(root.household_id)
+
+            replay_key = "soak-idempotency-check"
+            invocation = ToolInvocation(
+                tool_name="home.set_lights",
+                arguments={"room_slug": "kitchen", "on": True, "brightness": 42},
+            )
+            first = await container.orchestrator.handle_invocation(
+                invocation, root, idempotency_key=replay_key
+            )
+            replay = await container.orchestrator.handle_invocation(
+                invocation, root, idempotency_key=replay_key
+            )
+            if first.status is not ActionStatus.EXECUTED or first.data != replay.data:
+                raise RuntimeError("idempotency replay did not produce the original result")
+
+            pending = await container.orchestrator.handle_invocation(
+                ToolInvocation(
+                    tool_name="home.unlock", arguments={"device_slug": "front_door_lock"}
+                ),
+                service,
+            )
+            if (
+                pending.status is not ActionStatus.PENDING_CONFIRMATION
+                or pending.confirmation_id is None
+            ):
+                raise RuntimeError("security action did not require confirmation")
+            action_hash = str(pending.data["action_hash"])
+            await container.orchestrator.reject_confirmation(
+                pending.confirmation_id, root, action_hash
+            )
+            try:
+                await container.orchestrator.reject_confirmation(
+                    pending.confirmation_id, root, action_hash
+            )
+            except HouseholdError as exc:
+                if exc.code is not ErrorCode.CONFLICT:
+                    raise
+            else:
+                raise RuntimeError("confirmation replay was accepted")
+
+            semaphore = asyncio.Semaphore(concurrency)
+
+            async def invoke(index: int) -> None:
+                async with semaphore:
+                    response = await container.orchestrator.handle_invocation(
+                        ToolInvocation(
+                            tool_name="home.set_lights",
+                            arguments={
+                                "room_slug": "kitchen",
+                                "on": True,
+                                "brightness": index % 101,
+                            },
+                        ),
+                        root,
+                        idempotency_key=f"soak-concurrent-{index}",
+                    )
+                    if response.status is not ActionStatus.EXECUTED:
+                        raise RuntimeError("deterministic request was not executed")
+
+            await asyncio.gather(*(invoke(index) for index in range(requests)))
+
+            limiter = RateLimiter(limit=2, max_buckets=2)
+            if [limiter.check("soak") for _ in range(3)] != [True, True, False]:
+                raise RuntimeError("rate limit was not enforced")
+            for key in ("second", "third"):
+                limiter.check(key)
+            if len(limiter.requests) > 2:
+                raise RuntimeError("rate-limit buckets exceeded their configured bound")
+
+            household_id = root.household_id
+            await container.close()
+            restarted = Container(settings)
+            await restarted.initialize()
+            restart_actor = await restarted.identity.demo_actor("root")
+            persisted = await restarted.orchestrator.handle_invocation(
+                ToolInvocation(tool_name="home.get_room_state", arguments={"room_slug": "kitchen"}),
+                restart_actor,
+            )
+            migrations = await restarted.database.migration_status()
+            audit_valid, audit_events = await restarted.audit.verify_chain(household_id)
+            if (
+                persisted.status is not ActionStatus.EXECUTED
+                or migrations["pending"]
+                or not audit_valid
+            ):
+                raise RuntimeError("restart readiness verification failed")
+            typer.echo(
+                json.dumps(
+                    {
+                        "passed": True,
+                        "mode": "local_simulation",
+                        "requests": {"concurrent": requests, "concurrency": concurrency},
+                        "checks": {
+                            "idempotency_replay": "passed",
+                            "confirmation_replay": "rejected",
+                            "rate_limit": "enforced",
+                            "restart_persistence": "passed",
+                            "database_ready": True,
+                            "audit_chain": {"valid": True, "events": audit_events},
+                        },
+                        "redaction": (
+                            "aggregate-only; no tokens, request bodies, or device state emitted"
+                        ),
+                    },
+                    indent=2,
+                )
+            )
+        finally:
+            if restarted is not None:
+                await restarted.close()
+            else:
+                await container.close()
 
     asyncio.run(run())
 

@@ -4,7 +4,7 @@ import asyncio
 import base64
 import hashlib
 import time
-from collections import OrderedDict, deque
+from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
@@ -20,6 +20,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from household_agent import __version__
 from household_agent.api.passkey_diagnostic import passkey_diagnostic_html
+from household_agent.api.rate_limit import RateLimiter
 from household_agent.api.schemas import (
     CustomHttpInstall,
     GrantCreate,
@@ -80,30 +81,6 @@ logger = structlog.get_logger()
 class ConfirmationDecisionBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action_hash: str = Field(min_length=64, max_length=64)
-
-
-class RateLimiter:
-    def __init__(self, limit: int, max_buckets: int) -> None:
-        self.limit = limit
-        self.max_buckets = max_buckets
-        self.requests: OrderedDict[str, deque[float]] = OrderedDict()
-
-    def check(self, key: str) -> bool:
-        now = time.monotonic()
-        bucket = self.requests.get(key)
-        if bucket is None:
-            if len(self.requests) >= self.max_buckets:
-                self.requests.popitem(last=False)
-            bucket = deque()
-            self.requests[key] = bucket
-        else:
-            self.requests.move_to_end(key)
-        while bucket and bucket[0] < now - 60:
-            bucket.popleft()
-        if len(bucket) >= self.limit:
-            return False
-        bucket.append(now)
-        return True
 
 
 class RequestBodyLimitMiddleware:

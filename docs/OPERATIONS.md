@@ -73,3 +73,19 @@ metrics reset on restart and multiple worker processes would each have independe
 access is explicitly enabled. The systemd baseline now starts from local filesystems rather than
 waiting for internet and applies kernel/device/capability restrictions; future Bluetooth or other
 direct hardware access will require a separately reviewed unit profile.
+
+## Local reliability soak
+
+For a bounded, hardware-free policy and persistence exercise, run:
+
+```bash
+uv run household-agent soak --requests 20 --concurrency 4
+```
+
+The command is restricted to demo mode with the simulated home gateway. It seeds the demo
+household only if absent, then uses direct deterministic invocations (never a model or network) to
+check concurrent requests, exact idempotency replay, confirmation replay rejection, bounded
+in-process rate limiting, a clean container restart, migration readiness, and audit-chain
+integrity. Its JSON result contains aggregate counts and check states only; it does not emit
+tokens, request bodies, or device state. Defaults are deliberately small (`20` requests, `4`
+concurrent); the CLI bounds runs to 200 requests and 20 concurrent tasks.
