@@ -258,24 +258,30 @@ async def test_google_calendar_readonly_helpers_and_normalization_boundaries(
     with pytest.raises(HouseholdError):
         _parse_datetime("2026-08-03T12:00:00")
     assert _normalize_event({"id": 1}, "UTC") is None
-    assert _normalize_event(
-        {
-            "id": "reversed",
-            "summary": "Invalid",
-            "start": {"dateTime": "2026-08-03T10:00:00Z"},
-            "end": {"dateTime": "2026-08-03T09:00:00Z"},
-        },
-        "UTC",
-    ) is None
-    assert _normalize_event(
-        {
-            "id": "missing-time",
-            "summary": "Invalid",
-            "start": {},
-            "end": {},
-        },
-        "UTC",
-    ) is None
+    assert (
+        _normalize_event(
+            {
+                "id": "reversed",
+                "summary": "Invalid",
+                "start": {"dateTime": "2026-08-03T10:00:00Z"},
+                "end": {"dateTime": "2026-08-03T09:00:00Z"},
+            },
+            "UTC",
+        )
+        is None
+    )
+    assert (
+        _normalize_event(
+            {
+                "id": "missing-time",
+                "summary": "Invalid",
+                "start": {},
+                "end": {},
+            },
+            "UTC",
+        )
+        is None
+    )
     assert _google_time({"date": "2026-08-03"}, "America/Los_Angeles") == datetime(
         2026, 8, 3, 7, tzinfo=UTC
     )

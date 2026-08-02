@@ -83,10 +83,10 @@ flows; public deployment; multi-home/high availability.
   AMD64 image build plus real `/health` startup smoke, and QEMU/Buildx ARM64 construction all passed.
 - CI formatting/lint/type results: 139 files formatted; Ruff clean; strict mypy clean across 83
   source files.
-- Final local tests: 215 passed with one upstream warning in 46.54 seconds; branch-aware total
-  coverage 87.20%, above the configured 85% gate. Policy is 98%, privacy routing 95%, confirmation
-  and closed registry paths are fully covered/skipped as complete, and the generic closed-schema
-  validator is 99%. The matching pushed CI run reported 215 tests and 87.21% coverage.
+- Final local tests: 225 passed with one upstream warning in 46.17 seconds; branch-aware total
+  coverage 88.26%, above the configured 85% gate. Policy is 98%, privacy routing 95%, confirmation
+  and closed registry paths are fully covered/skipped as complete, generic closed-schema validation
+  is 99%, Google Calendar is 95%, and passkey ceremony logic is 93%.
 - Migration: `0004_passkey_step_up (head)` and `No new upgrade operations detected`.
 - Packaging validation found all 13 required files; wheel and source distribution built. The wheel
   installed into a fresh Python 3.12 environment, migrated a fresh database to `0004`, and its
