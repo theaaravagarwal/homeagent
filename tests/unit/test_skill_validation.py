@@ -130,9 +130,7 @@ def test_schema_validator_rejects_shape_depth_and_value_boundaries() -> None:
 
     recursive = _closed_object({"node": {"$ref": "#/$defs/node"}})
     recursive["required"] = ["node"]
-    recursive["$defs"] = {
-        "node": _closed_object({"next": {"$ref": "#/$defs/node"}})
-    }
+    recursive["$defs"] = {"node": _closed_object({"next": {"$ref": "#/$defs/node"}})}
     recursive["$defs"]["node"]["required"] = ["next"]
     deep_value: dict[str, Any] = {"next": {}}
     for _ in range(8):

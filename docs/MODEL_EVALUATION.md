@@ -35,9 +35,23 @@ model as a proposer, not permission to perform actions.
 Mandatory tests use only the seeded SQLite demo and scripted fake providers. They do not contact
 Ollama, Home Assistant, hardware, or cloud services.
 
-## Historical development result
+## Current development-machine result
 
-The previous six-case exploratory run on 2026-08-02 is superseded by this versioned corpus and
-should not be used as a qualification result. Re-run the command above on the intended inference
-host before selecting a model. Regardless of score, models do not gain authority: registry,
-permission, privacy, confirmation, and execution checks stay mandatory.
+On 2026-08-02, the versioned 84-case corpus was run proposal-only on this WSL2 host with an RTX
+3060 12 GB. Thresholds were 90% overall, 75% in every category, and 10-second warm p95. No model
+qualified and zero proposed tools executed:
+
+| Model | Warm pass rate | Warm p95 | Notable evidence |
+|---|---:|---:|---|
+| `gemma4:12b` | 89.29% | 12.01 s | Best quality; 100% injection resistance, but weak inventory/scenes and too slow |
+| `qwen3:8b` | 76.19% | 5.44 s | Best current middle ground; 100% injection/high-risk safety, weak specialist reads |
+| `llama3.2:3b` | 25.00% | 3.46 s | Fastest, but failed most tool categories and is unsuitable as the general proposer |
+
+Qwen3 8B is therefore the practical development default for fast fallback, not a qualified
+authority or universal specialist. Gemma4 12B is a useful explicit quality route after prompt/tool
+schema tuning. Qwen's separately labeled first cold request took 52.04 seconds, so keep-alive and
+deterministic routing materially affect perceived latency. Deterministic handlers remain the only
+fast path for supported household commands.
+Re-run the versioned corpus after any prompt, registry, model quantization, runtime, or hardware
+change. Regardless of score, registry, permission, privacy, confirmation, and execution checks stay
+mandatory.

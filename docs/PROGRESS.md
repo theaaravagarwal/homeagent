@@ -36,69 +36,78 @@ typed tool invocation, local simulations, and Scenarios A–H. It contains no pr
 - OAuth PKCE manifest/identity binding, credential list/refresh/revoke/expiry, custom connector
   disable/remove/tamper-disable lifecycle, versioned local key-ring rotation, explicit retention,
   migration `0003_operational_lifecycle`, privacy-safe metrics, and a hardened offline systemd unit.
+- Migration `0004_passkey_step_up`, persisted WebAuthn credentials/challenges, exact-action
+  passkey confirmation step-up, list/revoke lifecycle, and a framework-free localhost diagnostic.
+- Read-only Google Calendar boundary with fixed origins, exact scope, encrypted per-user OAuth,
+  bounded pagination/events, one refresh/retry, time-zone/all-day normalization, and mocked HTTP.
+- Real optional SpeechBrain ECAPA inference, privacy-safe benchmark tooling, and measured x86-64
+  cold/warm resource evidence while keeping the base install free of ML frameworks.
+- Versioned 84-case/16-category proposal-only Ollama evaluation and live comparison of three local
+  models with zero proposed tools executed.
+- Localhost-only Home Assistant 2026.7.4 synthetic protocol lab and a safe manual verifier for REST
+  authentication/mapping/service calls plus WebSocket subscription/reconnect.
+- Local reliability soak covering concurrent deterministic actions, idempotency, confirmation
+  replay, rate limiting, restart persistence, migrations, and the audit chain.
+- Private GitHub repository and current CI evidence for quality, wheel, AMD64 build/startup health,
+  and ARM64 QEMU construction.
 
 ## Partial baselines (honestly not production-complete)
 
-- Real Home Assistant mappings must be operator-reviewed; physical-instance compatibility and
-  entity/area edge cases remain unmeasured.
-- The deterministic voice encoder is not biometric quality; SpeechBrain reports readiness but has
-  no selected/downloaded production model. SQLite profile deletion is logical and historical
-  encrypted ciphertext may persist in retained database pages or backups.
+- Real Home Assistant mappings must be operator-reviewed; the synthetic lab is implemented but its
+  live run on this host still needs the local Docker daemon and disposable owner token. Physical
+  instance compatibility and entity/area edge cases remain unmeasured.
+- The deterministic default is not biometric quality. The reviewed SpeechBrain model executes on
+  x86-64 but thresholds, spoof resistance, microphones, and ARM suitability remain unmeasured.
+  SQLite profile deletion is logical and historical encrypted ciphertext may persist.
 - Session-only memory expires locally but is not yet foreign-key bound to a session.
-- OAuth uses a fake exchange adapter; no Google/Microsoft vendor flow is enabled.
+- Google Calendar reads have a real bounded provider boundary but no live client registration or
+  consent credential was supplied; provider HTTP is tested with mocks. Microsoft remains deferred.
 - MCP imports metadata only; executable MCP has no strong sandbox and cannot run.
-- Docker/systemd/Home Assistant app files are baselines, not published appliance images.
+- The WebAuthn server path is implemented and integration-tested; the real platform-authenticator
+  browser ceremony is waiting on operator interaction. Attestation policy/recovery remain deferred.
+- Docker/systemd/Home Assistant app files are baselines, not published appliance images. ARM64 is
+  build-proven in CI, not runtime- or performance-proven on a Pi.
 - Resource use was measured on WSL2 x86_64, not ARM hardware.
 
 ## Deferred production work
 
-Production UI/mobile/passkeys; physical voice and satellite engines; Pi/ARM tuning; Matter,
+Production UI/mobile passkey flows; physical voice and satellite engines; Pi/ARM tuning; Matter,
 HomeKit, Bluetooth, Thread, lock/alarm hardware; real personal-provider OAuth; cloud models;
 payments; executable third-party sandbox; hardware keys; production biometric/legal/retention
 flows; public deployment; multi-home/high availability.
 
-## Exact verification results (2026-08-02, current worktree)
+## Exact verification results (2026-08-02)
 
-- Python: 3.12.13 on WSL2 x86_64.
-- `uv run ruff format --check .`: pass (128 files already formatted).
-- `uv run ruff check .`: pass (`All checks passed!`).
-- `uv run mypy src`: pass (`Success: no issues found in 78 source files`).
-- `uv run pytest -q`: 173 passed in 19.36 seconds.
-- `uv run pytest --cov=src/household_agent --cov-report=term-missing`: 173 passed in
-  31.57 seconds; 87.14% overall branch-aware coverage; configured 85% gate passed. One upstream
-  FastAPI/Starlette TestClient deprecation warning was emitted by the installed dependency set.
-- Critical coverage from the JSON report: policy engine 98%; privacy router 95%; confirmation
-  service 100%; persistent policy service 100%; closed tool registry 100%; audit service 96%;
-  identity service 89.32% branch-inclusive coverage.
-- `uv run python scripts/verify_backend.py`: Scenarios A–H all passed; audit chain valid with 49
-  events; schema `0003_operational_lifecycle` current; fake model and simulated home ready.
-- `uv run python scripts/validate_packaging.py`: pass, twelve required packaging/source files found.
-- Fresh-database `alembic upgrade head`, `alembic current`, and `alembic check`: pass;
-  `0003_operational_lifecycle (head)` and `No new upgrade operations detected`. A legacy-token fixture
-  verified migration from `0001_initial` into real session/device bindings.
-- Live proposal-only Ollama comparison executed 24 calls and zero tools. Warm `qwen3:8b` passed
-  6/6 in 6.92 seconds total (0.80–1.53 seconds/case); its separate cold first case took 46.68
-  seconds. `gemma4:12b` passed 5/6 due only to a 70.09-second cold-start latency failure;
-  `llama3.2:3b` passed 3/6 and `gemma:2b` passed 1/6. See `docs/MODEL_EVALUATION.md`.
-- `uv build`: wheel and source distribution built successfully.
-- Fresh-wheel verification: the newly built wheel installed into an isolated Python 3.12
-  environment; its packaged migration seeded a fresh database and `doctor` reported database,
-  migration, simulated home, fake model, and audit chain ready.
-- `uv run python scripts/measure_resources.py`: 107.45 MiB peak RSS on x86_64; not an ARM result.
-- Live isolated server with fake model and no Home Assistant: startup migrated a fresh database;
-  `/health`, `/ready`, and `/openapi.json` returned HTTP 200, the OpenAPI document contained 49
-  paths, and shutdown completed cleanly.
-- Explicit LAN-bind verification on `0.0.0.0:8787`: both loopback and
-  `http://10.0.0.65:8787/health` returned HTTP 200, and the LAN OpenAPI request returned all 49
-  paths. LAN exposure still requires the documented opt-in and host-firewall controls.
-- `household-agent doctor`: configuration/database/migration/home/audit ready, simulator active,
-  Ollama honestly unavailable, deterministic voice ready, physical hardware simulated.
-- Audit-content inspection: 49 audit rows; zero matches for seeded email/injection text, fixture
-  connector credential, password/token field names, or once-shown root-token labels.
-- Frontend inspection: no `package.json`, Next.js/Vite configuration, or frontend build tree.
-- Docker client evidence on this WSL2 host: Docker 29.1.3 client (`amd64`) is installed, but the
-  daemon socket and Buildx plugin are unavailable, so no local image build or startup was possible.
-  The private GitHub Actions run `30769993308` at commit `83295e8` completed successfully on
-  2026-08-02: its quality job and QEMU/Buildx ARM64 image build both passed. It predates the
-  current AMD64 image/startup-health matrix and therefore is evidence only for the prior ARM64
-  build configuration; the updated workflow must run before it becomes evidence for the new gate.
+- Python 3.12.13 on WSL2 x86_64; base A-H process peak RSS 96.93 MiB (not ARM evidence).
+- Private GitHub Actions run `30771292629` at commit `fc4c47c` completed successfully: quality,
+  AMD64 image build plus real `/health` startup smoke, and QEMU/Buildx ARM64 construction all passed.
+- CI formatting/lint/type results: 139 files formatted; Ruff clean; strict mypy clean across 83
+  source files.
+- Final local tests: 215 passed with one upstream warning in 53.11 seconds; branch-aware total
+  coverage 87.20%, above the configured 85% gate. Policy is 98%, privacy routing 95%, confirmation
+  and closed registry paths are fully covered/skipped as complete, and the generic closed-schema
+  validator is 99%. The latest pushed CI run had 196 tests/86.47% before the final focused tests.
+- Migration: `0004_passkey_step_up (head)` and `No new upgrade operations detected`.
+- Packaging validation found all 13 required files; wheel and source distribution built. The wheel
+  installed into a fresh Python 3.12 environment, migrated a fresh database to `0004`, and its
+  packaged `doctor` reported database/simulator/fake-model readiness without voice or HA extras.
+- `scripts/verify_backend.py`: Scenarios A-H all passed; audit chain valid with 49 events; simulator
+  and fake model ready.
+- `household-agent soak --requests 20 --concurrency 4`: passed in 19.03 seconds, including restart,
+  concurrency, exact idempotency, confirmation replay rejection, rate-limit bound, migration
+  readiness, and a valid 978-event local audit chain.
+- Live server: loopback and `http://10.0.0.65:8787/health` returned HTTP 200; OpenAPI has 55 paths,
+  including six passkey paths; the localhost diagnostic returned HTTP 200. The browser CLI required
+  by the optional verification skill is not installed, so visual verification remains manual.
+- SpeechBrain ECAPA with the official 3.261-second example: 192-dimensional unit-normalized output;
+  cached first inference 1.784-1.865 seconds, warm 0.108-0.132 seconds, roughly 793-805 MiB peak RSS.
+- Proposal-only 84-case warm runs, zero tools executed: Gemma4 12B 89.29%/12.01-second p95;
+  Qwen3 8B 76.19%/5.44-second p95 and 52.04-second cold first request; Llama 3.2 3B
+  25.00%/3.46-second p95. No model met all qualification thresholds.
+- Docker 29.1.3 client is installed locally, but daemon, Compose, and Buildx are unavailable. CI
+  supplies image evidence; the live synthetic Home Assistant lab awaits the daemon and local owner
+  token.
+- Secret/log inspection: zero high-confidence credential patterns in tracked files and zero
+  sensitive-pattern matches across 984 local audit rows. Local keys/database are ignored by Git.
+- No frontend framework was introduced. Generated model reports and downloaded audio/model caches
+  remained temporary and uncommitted.
