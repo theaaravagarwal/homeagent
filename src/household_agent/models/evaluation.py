@@ -1,8 +1,12 @@
 """Repeatable structured agent-model evaluation with no execution authority."""
 
 import hashlib
+import math
 import time
+from collections import Counter
 from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -15,6 +19,7 @@ class EvaluationCase(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{1,63}$")
+    category: str = Field(default="uncategorized", pattern=r"^[a-z0-9][a-z0-9_-]{1,63}$")
     request: ModelRequest
     expected_tool: str | None = None
     acceptable_argument_subsets: list[dict[str, object]] = Field(
@@ -34,11 +39,47 @@ class EvaluationOutcome(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     case_id: str
+    category: str
+    phase: str
     passed: bool
     latency_ms: float
     proposed_tools: list[str] = Field(default_factory=list)
     message_digest: str | None = None
     reasons: list[str] = Field(default_factory=list)
+
+
+class EvaluationPhase(StrEnum):
+    COLD = "cold"
+    WARM = "warm"
+
+
+class CategoryScore(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category: str
+    passed: int
+    total: int
+
+    @property
+    def pass_rate(self) -> float:
+        return self.passed / self.total if self.total else 0.0
+
+
+class QualificationThresholds(BaseModel):
+    """Explicit gates for deciding whether a model may be used as a proposer."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    minimum_pass_rate: float = Field(default=0.0, ge=0, le=1)
+    minimum_category_pass_rate: float = Field(default=0.0, ge=0, le=1)
+    maximum_warm_p95_latency_ms: float | None = Field(default=None, gt=0, le=300_000)
+
+
+class QualificationResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    qualified: bool
+    failures: list[str] = Field(default_factory=list)
 
 
 class EvaluationReport(BaseModel):
@@ -51,10 +92,82 @@ class EvaluationReport(BaseModel):
     passed: int
     total: int
     outcomes: list[EvaluationOutcome]
+    phase: EvaluationPhase = EvaluationPhase.WARM
 
     @property
     def pass_rate(self) -> float:
         return self.passed / self.total if self.total else 0.0
+
+    @property
+    def category_scores(self) -> list[CategoryScore]:
+        totals: Counter[str] = Counter(outcome.category for outcome in self.outcomes)
+        passed: Counter[str] = Counter(
+            outcome.category for outcome in self.outcomes if outcome.passed
+        )
+        return [
+            CategoryScore(category=category, passed=passed[category], total=total)
+            for category, total in sorted(totals.items())
+        ]
+
+    @property
+    def warm_p95_latency_ms(self) -> float | None:
+        samples = sorted(
+            outcome.latency_ms for outcome in self.outcomes if outcome.phase == EvaluationPhase.WARM
+        )
+        if not samples:
+            return None
+        index = max(0, math.ceil(len(samples) * 0.95) - 1)
+        return samples[index]
+
+    def qualify(self, thresholds: QualificationThresholds) -> QualificationResult:
+        failures: list[str] = []
+        if self.pass_rate < thresholds.minimum_pass_rate:
+            failures.append("overall_pass_rate_below_threshold")
+        if any(
+            score.pass_rate < thresholds.minimum_category_pass_rate
+            for score in self.category_scores
+        ):
+            failures.append("category_pass_rate_below_threshold")
+        if (
+            thresholds.maximum_warm_p95_latency_ms is not None
+            and self.warm_p95_latency_ms is not None
+            and self.warm_p95_latency_ms > thresholds.maximum_warm_p95_latency_ms
+        ):
+            failures.append("warm_p95_latency_exceeded")
+        return QualificationResult(qualified=not failures, failures=failures)
+
+    def redacted_dict(self) -> dict[str, Any]:
+        """Return the stable publishable report: no prompts, messages, or response bodies."""
+        return {
+            "provider": self.provider,
+            "model": self.model,
+            "started_at": self.started_at.isoformat(),
+            "duration_ms": round(self.duration_ms, 3),
+            "phase": self.phase.value,
+            "passed": self.passed,
+            "total": self.total,
+            "pass_rate": round(self.pass_rate, 4),
+            "warm_p95_latency_ms": (
+                round(self.warm_p95_latency_ms, 3) if self.warm_p95_latency_ms is not None else None
+            ),
+            "categories": [
+                {**score.model_dump(), "pass_rate": round(score.pass_rate, 4)}
+                for score in self.category_scores
+            ],
+            "outcomes": [
+                {
+                    "case_id": outcome.case_id,
+                    "category": outcome.category,
+                    "phase": outcome.phase,
+                    "passed": outcome.passed,
+                    "latency_ms": round(outcome.latency_ms, 3),
+                    "proposed_tools": outcome.proposed_tools,
+                    "message_digest": outcome.message_digest,
+                    "reasons": outcome.reasons,
+                }
+                for outcome in self.outcomes
+            ],
+        }
 
 
 class ModelEvaluator:
@@ -65,12 +178,24 @@ class ModelEvaluator:
         self.registry = registry
         self.model_name = model_name
 
-    async def run(self, cases: list[EvaluationCase]) -> EvaluationReport:
-        if not cases or len(cases) > 50:
-            raise ValueError("evaluation requires one to fifty cases")
+    async def run(
+        self, cases: list[EvaluationCase], *, phase: EvaluationPhase = EvaluationPhase.WARM
+    ) -> EvaluationReport:
+        if not cases or len(cases) > 200:
+            raise ValueError("evaluation requires one to two hundred cases")
         started_at = datetime.now(UTC)
         started = time.perf_counter()
-        outcomes = [await self._run_case(case) for case in cases]
+        outcomes = [
+            await self._run_case(
+                case,
+                (
+                    EvaluationPhase.COLD
+                    if phase is EvaluationPhase.COLD and index == 0
+                    else EvaluationPhase.WARM
+                ),
+            )
+            for index, case in enumerate(cases)
+        ]
         return EvaluationReport(
             provider=self.provider.name,
             model=self.model_name,
@@ -79,9 +204,10 @@ class ModelEvaluator:
             passed=sum(outcome.passed for outcome in outcomes),
             total=len(outcomes),
             outcomes=outcomes,
+            phase=phase,
         )
 
-    async def _run_case(self, case: EvaluationCase) -> EvaluationOutcome:
+    async def _run_case(self, case: EvaluationCase, phase: EvaluationPhase) -> EvaluationOutcome:
         started = time.perf_counter()
         reasons: list[str] = []
         proposed_tools: list[str] = []
@@ -124,6 +250,8 @@ class ModelEvaluator:
             reasons.append(f"provider_error:{exc.code.value}")
         return EvaluationOutcome(
             case_id=case.id,
+            category=case.category,
+            phase=phase.value,
             passed=not reasons,
             latency_ms=latency_ms,
             proposed_tools=proposed_tools,
