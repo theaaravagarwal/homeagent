@@ -1,4 +1,5 @@
 import asyncio
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -190,6 +191,121 @@ async def test_extension_diagnostics_validate_manifests_without_network_probes(
     tampered = await backend.container.extensions.diagnostics(DEMO_HOUSEHOLD_ID)
     assert tampered[0]["manifest"] == "tampered"
     assert tampered[0]["runtime"] == {"status": "loaded", "network_probe": "not_run"}
+
+
+async def test_extension_lifecycle_rejects_wrong_actor_missing_and_repeated_actions(
+    backend: SeededBackend,
+) -> None:
+    root = await backend.container.identity.demo_actor("root")
+    guest = await backend.container.identity.demo_actor("guest")
+    skill, connector = http_manifests()
+    integration_id = await backend.container.extensions.install_http_for_review(
+        root, skill, connector
+    )
+
+    for action in (
+        backend.container.extensions.review_and_enable,
+        backend.container.extensions.disable,
+        backend.container.extensions.uninstall,
+    ):
+        with pytest.raises(HouseholdError) as forbidden:
+            await action(guest, integration_id)
+        assert forbidden.value.code is ErrorCode.AUTHORIZATION
+    with pytest.raises(HouseholdError) as missing:
+        await backend.container.extensions.review_and_enable(root, uuid4())
+    assert missing.value.code is ErrorCode.NOT_FOUND
+
+    await backend.container.extensions.review_and_enable(root, integration_id)
+    with pytest.raises(HouseholdError) as repeated_enable:
+        await backend.container.extensions.review_and_enable(root, integration_id)
+    assert repeated_enable.value.code is ErrorCode.CONFLICT
+    await backend.container.extensions.disable(root, integration_id)
+    with pytest.raises(HouseholdError) as repeated_disable:
+        await backend.container.extensions.disable(root, integration_id)
+    assert repeated_disable.value.code is ErrorCode.CONFLICT
+    await backend.container.extensions.uninstall(root, integration_id)
+    with pytest.raises(HouseholdError) as removed:
+        await backend.container.extensions.uninstall(root, integration_id)
+    assert removed.value.code is ErrorCode.NOT_FOUND
+
+
+async def test_extension_review_rejects_tampered_and_conflicting_loaded_manifest(
+    backend: SeededBackend,
+) -> None:
+    root = await backend.container.identity.demo_actor("root")
+    skill, connector = http_manifests()
+    integration_id = await backend.container.extensions.install_http_for_review(
+        root, skill, connector
+    )
+    async with backend.container.database.session() as session:
+        row = await session.get(IntegrationRow, str(integration_id))
+        assert row is not None
+        row.schema_digest = "0" * 64
+    with pytest.raises(HouseholdError) as tampered:
+        await backend.container.extensions.review_and_enable(root, integration_id)
+    assert tampered.value.code is ErrorCode.CONFLICT
+
+    async with backend.container.database.session() as session:
+        row = await session.get(IntegrationRow, str(integration_id))
+        assert row is not None
+        row.schema_digest = skill.digest()
+    backend.container.skills.install_for_review(skill.model_copy(update={"version": "1.0.1"}))
+    with pytest.raises(HouseholdError) as conflicting_registry:
+        await backend.container.extensions.review_and_enable(root, integration_id)
+    assert conflicting_registry.value.code is ErrorCode.CONFLICT
+
+
+async def test_extension_reload_degrades_invalid_or_conflicting_state_and_reports_fallback_health(
+    backend: SeededBackend,
+) -> None:
+    root = await backend.container.identity.demo_actor("root")
+    skill, connector = http_manifests()
+    integration_id = await backend.container.extensions.install_http_for_review(
+        root, skill, connector
+    )
+    await backend.container.extensions.review_and_enable(root, integration_id)
+    await backend.container.extensions.close()
+    await backend.container.extensions.load_enabled()
+    assert backend.container.skills.can_execute(skill.id)
+    # Existing runtime is retained rather than duplicated.
+    await backend.container.extensions.load_enabled()
+
+    await backend.container.extensions.close()
+    backend.container.skills.install_for_review(skill.model_copy(update={"version": "1.0.1"}))
+    await backend.container.extensions.load_enabled()
+    async with backend.container.database.session() as session:
+        row = await session.get(IntegrationRow, str(integration_id))
+        assert row is not None and not row.enabled and row.status == "degraded"
+        row.enabled = True
+        row.config = {"invalid": True}
+    await backend.container.extensions.load_enabled()
+    diagnostics = await backend.container.extensions.diagnostics(DEMO_HOUSEHOLD_ID)
+    health = await backend.container.extensions.health(DEMO_HOUSEHOLD_ID)
+    assert diagnostics[0]["manifest"] == "invalid"
+    assert diagnostics[0]["runtime"]["status"] == "disabled"
+    assert health[0]["runtime"] == {"status": "degraded"}
+
+
+@pytest.mark.parametrize(
+    "skill_update,connector_update",
+    [
+        ({"id": "other_skill"}, {}),
+        ({"built_in": True}, {}),
+        ({"required_secrets": set()}, {}),
+        ({"network_destinations": []}, {}),
+        ({}, {"id": "other_connector"}),
+    ],
+)
+def test_custom_http_manifest_pair_rejects_unreviewed_handler_selection(
+    backend: SeededBackend,
+    skill_update: dict[str, object],
+    connector_update: dict[str, object],
+) -> None:
+    skill, connector = http_manifests()
+    with pytest.raises(ValueError):
+        backend.container.extensions.validate_http_manifest(
+            skill.model_copy(update=skill_update), connector.model_copy(update=connector_update)
+        )
 
 
 async def test_reviewed_custom_skill_executes_only_through_policy_pipeline(
