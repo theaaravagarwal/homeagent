@@ -1,7 +1,9 @@
 import importlib.util
 import json
 from pathlib import Path
+from urllib.parse import parse_qs
 
+import httpx
 import pytest
 
 from household_agent.integrations.home_assistant.rest import load_entity_mappings
@@ -56,3 +58,62 @@ def test_lab_verifier_accepts_only_loopback_and_never_returns_token() -> None:
     assert verifier.lab_token({verifier.LAB_TOKEN_ENV: " secret "}) == "secret"
     with pytest.raises(ValueError):
         verifier.lab_token({})
+
+
+async def test_lab_bootstrap_uses_fresh_onboarding_and_discards_refresh_token() -> None:
+    verifier = load_verifier_module()
+    calls: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(f"{request.method} {request.url.path}")
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                json=[
+                    {"step": "user", "done": False},
+                    {"step": "core_config", "done": False},
+                ],
+            )
+        if request.url.path == "/api/onboarding/users":
+            body = json.loads(request.content)
+            assert body["client_id"] == "http://127.0.0.1:8123/"
+            assert body["username"].startswith("lab-")
+            assert len(body["password"]) >= 32
+            return httpx.Response(200, json={"auth_code": "one-use-code"})
+        assert request.url.path == "/auth/token"
+        form = parse_qs(request.content.decode())
+        assert form == {
+            "client_id": ["http://127.0.0.1:8123/"],
+            "grant_type": ["authorization_code"],
+            "code": ["one-use-code"],
+        }
+        return httpx.Response(
+            200,
+            json={
+                "access_token": "short-lived-access",
+                "refresh_token": "must-not-be-returned",
+            },
+        )
+
+    token = await verifier.bootstrap_lab_token(
+        "http://127.0.0.1:8123", transport=httpx.MockTransport(handler)
+    )
+    assert token == "short-lived-access"
+    assert calls == [
+        "GET /api/onboarding",
+        "POST /api/onboarding/users",
+        "POST /auth/token",
+    ]
+
+
+async def test_lab_bootstrap_refuses_an_existing_instance() -> None:
+    verifier = load_verifier_module()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        return httpx.Response(200, json=[{"step": "user", "done": True}])
+
+    with pytest.raises(RuntimeError, match="fresh disposable"):
+        await verifier.bootstrap_lab_token(
+            "http://127.0.0.1:8123", transport=httpx.MockTransport(handler)
+        )

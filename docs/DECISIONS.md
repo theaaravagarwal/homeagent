@@ -82,6 +82,8 @@ Primary references:
 
 - [Home Assistant REST API](https://developers.home-assistant.io/docs/api/rest/)
 - [Home Assistant WebSocket API](https://developers.home-assistant.io/docs/api/websocket/)
+- [Home Assistant authentication API](https://developers.home-assistant.io/docs/auth_api/)
+- [Pinned Home Assistant 2026.7.4 onboarding implementation](https://github.com/home-assistant/core/blob/2026.7.4/homeassistant/components/onboarding/views.py)
 - [Home Assistant Assist pipelines](https://developers.home-assistant.io/docs/voice/pipelines/)
 - [Home Assistant Matter integration](https://www.home-assistant.io/integrations/matter)
 - [Home Assistant HomeKit Device](https://www.home-assistant.io/integrations/homekit_controller)

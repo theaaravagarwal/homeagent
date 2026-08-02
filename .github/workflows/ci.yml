@@ -26,6 +26,42 @@ jobs:
       - name: Verify exact-action WebAuthn ceremony in Chromium
         run: uv run python scripts/verify_passkey_browser.py
 
+  home-assistant-protocol:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen --extra home-assistant
+      - name: Start pinned synthetic Home Assistant lab
+        run: |
+          cp -R deploy/home-assistant-lab/config /tmp/household-agent-ha-lab
+          container_id="$(docker run --detach --rm \
+            --publish 127.0.0.1:8123:8123 \
+            --security-opt no-new-privileges --cap-drop ALL \
+            --volume /tmp/household-agent-ha-lab:/config \
+            --env TZ=UTC \
+            ghcr.io/home-assistant/home-assistant:2026.7.4)"
+          cleanup() {
+            docker logs "$container_id" || true
+            docker stop "$container_id" || true
+          }
+          trap cleanup EXIT
+          for attempt in $(seq 1 180); do
+            if curl --fail --silent http://127.0.0.1:8123/api/onboarding >/dev/null; then
+              uv run python scripts/verify_home_assistant_lab.py --bootstrap
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Home Assistant onboarding endpoint did not become ready" >&2
+          exit 1
+
   quality:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

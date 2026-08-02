@@ -38,9 +38,10 @@ update only mapped cache entries, and publish only internal device IDs to the lo
 
 `deploy/home-assistant-lab/` is an opt-in, synthetic-only compatibility lab. Its pinned Home
 Assistant 2026.7.4 multi-architecture container binds only `127.0.0.1:8123`; it is not started by
-the normal compose stack or
-by tests. The configuration contains virtual template light, cover, temperature, and occupancy
-entities only—never real device discovery, household data, or credentials.
+the normal compose stack or mandatory offline tests. A dedicated private-CI job starts it for a
+protocol compatibility check. The configuration contains virtual template light, cover,
+temperature, and occupancy entities only—never real device discovery, household data, or
+credentials.
 
 Start it from the lab directory:
 
@@ -74,6 +75,17 @@ The verifier accepts only `http://127.0.0.1:8123` or `http://localhost:8123`; it
 checks the reviewed lab mapping, calls only the mapped light/cover services, and opens two fresh
 WebSocket subscriptions to verify a reconnect. Its output is a token-free boolean/count report.
 
+For a **fresh disposable lab only**, the verifier can complete Home Assistant's supported owner
+onboarding and authorization-code exchange automatically:
+
+```bash
+uv run --extra home-assistant python scripts/verify_home_assistant_lab.py --bootstrap
+```
+
+It generates the username/password in process memory, retains only the short-lived access token
+for the duration of the check, and discards the refresh token. It refuses an already-onboarded
+instance. Never use `--bootstrap` against a real household installation.
+
 ## Boundaries
 
 - The model never receives the Home Assistant token or raw entity attributes.
@@ -83,9 +95,11 @@ WebSocket subscriptions to verify a reconnect. Its output is a token-free boolea
   are not exposed as tools.
 - The HTTP adapter remains authoritative for reads after reconnect; WebSocket state is a cache and
   notification path.
-- This implementation is protocol-tested against a stateful offline fake. The isolated lab is a
-  manual compatibility check, not a physical-device qualification.
+- This implementation is protocol-tested against a stateful offline fake and the pinned synthetic
+  container. Neither is a physical-device qualification.
 
 Protocol references: [REST API](https://developers.home-assistant.io/docs/api/rest/),
-[WebSocket API](https://developers.home-assistant.io/docs/api/websocket/), and
-[entity registry](https://developers.home-assistant.io/docs/entity_registry_index/).
+[WebSocket API](https://developers.home-assistant.io/docs/api/websocket/),
+[authentication API](https://developers.home-assistant.io/docs/auth_api/),
+[pinned onboarding implementation](https://github.com/home-assistant/core/blob/2026.7.4/homeassistant/components/onboarding/views.py),
+and [entity registry](https://developers.home-assistant.io/docs/entity_registry_index/).
