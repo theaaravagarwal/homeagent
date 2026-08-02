@@ -1,5 +1,7 @@
 import asyncio
+import sqlite3
 from datetime import UTC, datetime
+from uuid import uuid4
 
 import pytest
 from alembic import command
@@ -7,10 +9,12 @@ from sqlalchemy import func, select, text
 
 from household_agent.config import Settings
 from household_agent.container import Container
+from household_agent.identity.service import IdentityService
 from household_agent.models.gateway import FakeModelProvider
 from household_agent.persistence.database import Database, HouseholdRow
 from household_agent.persistence.migrations import alembic_config, migration_directory
 from household_agent.persistence.version import SCHEMA_REVISION
+from household_agent.security.secrets import hash_token, new_token
 
 
 async def test_fresh_database_requires_or_runs_real_migrations(tmp_path) -> None:
@@ -90,3 +94,48 @@ async def test_container_can_fail_closed_on_pending_migrations(tmp_path) -> None
             await container.initialize()
     finally:
         await container.close()
+
+
+async def test_identity_migration_backfills_legacy_tokens_with_real_bindings(tmp_path) -> None:
+    path = tmp_path / "legacy.db"
+    url = f"sqlite+aiosqlite:///{path}"
+    await asyncio.to_thread(command.upgrade, alembic_config(url), "0001_initial")
+    household_id = str(uuid4())
+    user_id = str(uuid4())
+    token_id = str(uuid4())
+    token = new_token()
+    now = datetime.now(UTC)
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "INSERT INTO households (id, name, root_user_id, created_at) VALUES (?, ?, ?, ?)",
+            (household_id, "Migrated Home", user_id, now.isoformat()),
+        )
+        connection.execute(
+            "INSERT INTO users (id, household_id, slug, display_name, role, "
+            "assigned_room_id, safety_profile, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (user_id, household_id, "owner", "Owner", "root", None, "convenient", 1),
+        )
+        connection.execute(
+            "INSERT INTO auth_tokens (id, token_digest, household_id, user_id, assurance, "
+            "scopes, expires_at, revoked) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                token_id,
+                hash_token(token),
+                household_id,
+                user_id,
+                "trusted_device",
+                '["api:*"]',
+                None,
+                0,
+            ),
+        )
+    await asyncio.to_thread(command.upgrade, alembic_config(url), "head")
+
+    database = Database(url)
+    try:
+        actor = await IdentityService(database).authenticate_token(token)
+        assert actor.session_id is not None
+        assert actor.trusted_device_id is not None
+        assert actor.assurance.value == "trusted_device"
+    finally:
+        await database.close()

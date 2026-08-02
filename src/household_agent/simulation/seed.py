@@ -22,6 +22,8 @@ from household_agent.persistence.database import (
     OrderRow,
     RoomRow,
     SceneRow,
+    SessionRow,
+    TrustedDeviceRow,
     UserRow,
 )
 from household_agent.security.secrets import hash_token, new_token
@@ -276,20 +278,64 @@ class DemoSeeder:
             for slug, user_id in DEMO_USERS.items():
                 token = new_token()
                 tokens[slug] = token
+                assurance = (
+                    IdentityAssurance.LOW
+                    if slug == "satellite"
+                    else IdentityAssurance.TRUSTED_DEVICE
+                )
+                session_id = uuid4()
+                trusted_device_id = None if slug == "satellite" else uuid4()
+                if trusted_device_id is not None:
+                    session.add(
+                        TrustedDeviceRow(
+                            id=str(trusted_device_id),
+                            household_id=str(DEMO_HOUSEHOLD_ID),
+                            user_id=str(user_id),
+                            label=f"Demo {slug} device",
+                            created_at=now,
+                            last_seen_at=None,
+                            revoked_at=None,
+                        )
+                    )
+                    await session.flush()
+                session.add(
+                    SessionRow(
+                        id=str(session_id),
+                        household_id=str(DEMO_HOUSEHOLD_ID),
+                        user_id=str(user_id),
+                        assurance=assurance.value,
+                        source="demo_seed",
+                        expires_at=None,
+                        client_label=f"Demo {slug} session",
+                        created_at=now,
+                        last_seen_at=None,
+                        revoked_at=None,
+                        trusted_device_id=(
+                            str(trusted_device_id) if trusted_device_id is not None else None
+                        ),
+                    )
+                )
+                await session.flush()
                 session.add(
                     AuthTokenRow(
                         id=str(uuid4()),
                         token_digest=hash_token(token),
                         household_id=str(DEMO_HOUSEHOLD_ID),
                         user_id=str(user_id),
-                        assurance=(
-                            IdentityAssurance.LOW.value
+                        assurance=assurance.value,
+                        scopes=(
+                            ["api:*", "voice:ingest"]
                             if slug == "satellite"
-                            else IdentityAssurance.TRUSTED_DEVICE.value
+                            else ["api:*", "token:manage"]
                         ),
-                        scopes=["demo"],
                         expires_at=None,
                         revoked=False,
+                        session_id=str(session_id),
+                        trusted_device_id=(
+                            str(trusted_device_id) if trusted_device_id is not None else None
+                        ),
+                        created_at=now,
+                        last_used_at=None,
                     )
                 )
         return tokens

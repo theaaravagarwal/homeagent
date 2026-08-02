@@ -24,6 +24,11 @@ history; and the master encryption key.
   owner IDs. Superuser cannot read another member's private data; root crossing is explicit/audited.
 - **Voice spoofing or false match:** speaker output is medium-assurance identity evidence. Unknown
   and ambiguous speakers fail closed. Level 4 always needs trusted-device assurance, including root.
+- **Stolen/replayed bearer:** only token digests are stored; issued tokens are session-bound,
+  expiring, scoped, and revocable. High assurance additionally requires an active device binding.
+  There is no hardware-backed proof or passkey ceremony in this development pass.
+- **Credential leakage through WebSocket URLs:** query tokens are rejected. Clients authenticate by
+  header or bounded first frame. TLS is still mandatory for any non-loopback deployment.
 - **Confirmation mutation/replay:** canonical payload hashes, expiry, exact approver roles, one-use
   status, and deterministic draft/event checks reject modification and replay.
 - **Idempotency substitution:** simulator idempotency keys are bound to the exact household,
@@ -50,6 +55,9 @@ history; and the master encryption key.
   attacker who rewrites the database and chain.
 - **Network exposure:** localhost is mandatory in the local profile. Wildcard bind requires an
   explicit container/add-on profile. Compose publishes only to host loopback and enables no CORS.
+- **Request/rate memory exhaustion:** the ASGI boundary counts chunked bodies, declared sizes are
+  validated, and rate buckets have a fixed LRU ceiling. A reverse proxy/server body limit and host
+  firewall remain deployment defenses.
 
 ## Development-only compromises
 
@@ -59,6 +67,8 @@ history; and the master encryption key.
 - The local master key is a mode-0600 file unless supplied through the environment.
 - Connector egress is enforced at the application manifest level, not by a network namespace.
 - Rate limiting is in-process and resets on restart.
+- A revoked WebSocket is revalidated before the next outbound event; a quiet connection is not yet
+  proactively terminated by a distributed/session-revocation signal.
 - SQLite and hash chaining are not high-concurrency/high-assurance infrastructure.
 - Backup encryption has no independent recovery key, escrow, rotation workflow, or hardware-backed
   protection in this pass.

@@ -1,20 +1,22 @@
 """FastAPI application and typed local API."""
 
+import asyncio
 import base64
 import hashlib
 import time
-from collections import defaultdict, deque
+from collections import OrderedDict, deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 import structlog
-from fastapi import Depends, FastAPI, Header, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from household_agent import __version__
 from household_agent.api.schemas import (
@@ -23,6 +25,7 @@ from household_agent.api.schemas import (
     McpCandidateImport,
     SafetyRuleCreate,
     SetupBody,
+    TokenIssueBody,
     ToolInvokeBody,
     UserCreate,
     UserUpdate,
@@ -32,7 +35,12 @@ from household_agent.api.schemas import (
 )
 from household_agent.config import Settings, get_settings
 from household_agent.container import Container
-from household_agent.domain.enums import AuditEventType, SafetyProfileName, UserRole
+from household_agent.domain.enums import (
+    AuditEventType,
+    IdentityAssurance,
+    SafetyProfileName,
+    UserRole,
+)
 from household_agent.domain.schemas import (
     AgentRequest,
     AgentResponse,
@@ -49,7 +57,6 @@ from household_agent.persistence.database import (
     HouseholdRow,
     IntegrationRow,
     RoomRow,
-    SessionRow,
     UserRow,
 )
 from household_agent.security.sandbox import local_sandbox_capability
@@ -64,13 +71,21 @@ class ConfirmationDecisionBody(BaseModel):
 
 
 class RateLimiter:
-    def __init__(self, limit: int) -> None:
+    def __init__(self, limit: int, max_buckets: int) -> None:
         self.limit = limit
-        self.requests: dict[str, deque[float]] = defaultdict(deque)
+        self.max_buckets = max_buckets
+        self.requests: OrderedDict[str, deque[float]] = OrderedDict()
 
     def check(self, key: str) -> bool:
         now = time.monotonic()
-        bucket = self.requests[key]
+        bucket = self.requests.get(key)
+        if bucket is None:
+            if len(self.requests) >= self.max_buckets:
+                self.requests.popitem(last=False)
+            bucket = deque()
+            self.requests[key] = bucket
+        else:
+            self.requests.move_to_end(key)
         while bucket and bucket[0] < now - 60:
             bucket.popleft()
         if len(bucket) >= self.limit:
@@ -79,10 +94,58 @@ class RateLimiter:
         return True
 
 
+class RequestBodyLimitMiddleware:
+    """Buffer at most the configured request size, including chunked requests.
+
+    Content-Length is only a hint and can be absent or dishonest. This ASGI boundary stops
+    forwarding after the first over-limit chunk and replays only bounded request messages to
+    FastAPI. Uvicorn may allocate an individual network chunk before this application boundary;
+    reverse-proxy/server limits remain a deployment defense in depth.
+    """
+
+    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        messages: deque[Message] = deque()
+        total = 0
+        while True:
+            message = await receive()
+            messages.append(message)
+            if message["type"] == "http.request":
+                total += len(message.get("body", b""))
+                if total > self.max_bytes:
+                    state = scope.get("state", {})
+                    correlation_id = state.get("correlation_id", str(uuid4()))
+                    response = _problem(
+                        ErrorCode.VALIDATION,
+                        "request body is too large",
+                        correlation_id,
+                        413,
+                    )
+                    await response(scope, receive, send)
+                    return
+                if not message.get("more_body", False):
+                    break
+            elif message["type"] == "http.disconnect":
+                break
+
+        async def replay() -> Message:
+            if messages:
+                return messages.popleft()
+            return {"type": "http.disconnect"}
+
+        await self.app(scope, replay, send)
+
+
 def create_app(settings: Settings | None = None, *, container: Container | None = None) -> FastAPI:
     configured = settings or get_settings()
     services = container or Container(configured)
-    limiter = RateLimiter(configured.rate_limit_per_minute)
+    limiter = RateLimiter(configured.rate_limit_per_minute, configured.rate_limit_max_buckets)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -96,6 +159,7 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
         description="Local-first household authority and agent orchestration backend",
         lifespan=lifespan,
     )
+    app.add_middleware(RequestBodyLimitMiddleware, max_bytes=configured.request_limit_bytes)
     app.state.container = services
 
     @app.middleware("http")
@@ -109,13 +173,24 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
             correlation_id = str(uuid4())
         request.state.correlation_id = correlation_id
         content_length = request.headers.get("content-length")
-        if content_length and int(content_length) > configured.request_limit_bytes:
-            return _problem(
-                ErrorCode.VALIDATION,
-                "request body is too large",
-                correlation_id,
-                413,
-            )
+        if content_length:
+            try:
+                declared_length = int(content_length)
+            except ValueError:
+                return _problem(
+                    ErrorCode.VALIDATION, "content-length header is invalid", correlation_id, 400
+                )
+            if declared_length < 0:
+                return _problem(
+                    ErrorCode.VALIDATION, "content-length header is invalid", correlation_id, 400
+                )
+            if declared_length > configured.request_limit_bytes:
+                return _problem(
+                    ErrorCode.VALIDATION,
+                    "request body is too large",
+                    correlation_id,
+                    413,
+                )
         raw_key = request.headers.get(
             "authorization", request.client.host if request.client else "local"
         )
@@ -167,7 +242,10 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
     ) -> ActorContext:
         if not authorization or not authorization.lower().startswith("bearer "):
             raise AuthenticationError()
-        return await services.identity.authenticate_token(authorization.split(" ", 1)[1])
+        actor = await services.identity.authenticate_token(authorization.split(" ", 1)[1])
+        if not actor.has_scope("api:access"):
+            raise AuthenticationError("bearer token is not valid for the API")
+        return actor
 
     Actor = Annotated[ActorContext, Depends(actor_dependency)]
 
@@ -225,7 +303,7 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
         return {"version": __version__}
 
     @app.post("/api/v1/setup", status_code=201, tags=["household"])
-    async def initial_setup(payload: SetupBody) -> dict[str, Any]:
+    async def initial_setup(payload: SetupBody, response: Response) -> dict[str, Any]:
         household_id, root_id, token = await services.setup.create(
             payload.household_name, payload.root_name, payload.root_slug
         )
@@ -235,6 +313,7 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
             actor_user_id=root_id,
             detail={"category": "initial_household_setup"},
         )
+        response.headers["cache-control"] = "no-store"
         return {
             "household_id": str(household_id),
             "root_user_id": str(root_id),
@@ -344,23 +423,30 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
 
     @app.get("/api/v1/rooms", tags=["home"])
     async def rooms(actor: Actor) -> list[dict[str, Any]]:
-        return [
-            item.model_dump(mode="json")
-            for item in await services.home.list_rooms(actor.household_id)
-        ]
+        result = await services.orchestrator.handle_invocation(
+            ToolInvocation(tool_name="home.list_rooms", arguments={}), actor
+        )
+        return list(result.data["rooms"])
 
     @app.get("/api/v1/devices", tags=["home"])
     async def devices(actor: Actor) -> list[dict[str, Any]]:
-        return [
-            item.model_dump(mode="json")
-            for item in await services.home.list_devices(actor.household_id)
-        ]
+        result = await services.orchestrator.handle_invocation(
+            ToolInvocation(tool_name="home.list_devices", arguments={}), actor
+        )
+        devices = list(result.data["devices"])
+        if actor.role in {UserRole.TEEN, UserRole.CHILD, UserRole.GUEST, UserRole.SERVICE}:
+            devices = [item for item in devices if not item.get("sensitive")]
+        return devices
 
     @app.get("/api/v1/devices/{device_id}/state", tags=["home"])
     async def device_state(device_id: UUID, actor: Actor) -> dict[str, Any]:
-        return (await services.home.get_device(actor.household_id, device_id)).model_dump(
-            mode="json"
+        result = await services.orchestrator.handle_invocation(
+            ToolInvocation(
+                tool_name="home.get_device_state", arguments={"device_id": str(device_id)}
+            ),
+            actor,
         )
+        return result.data
 
     @app.post("/api/v1/agent/requests", response_model=AgentResponse, tags=["agent"])
     async def agent_request(payload: AgentRequest, actor: Actor) -> AgentResponse:
@@ -368,15 +454,65 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
 
     @app.get("/api/v1/sessions", tags=["identity"])
     async def sessions(actor: Actor) -> list[dict[str, Any]]:
-        async with services.database.session() as session:
-            result = await session.execute(
-                select(SessionRow).where(SessionRow.household_id == str(actor.household_id))
+        return await services.identity.list_sessions(actor)
+
+    @app.post("/api/v1/auth/tokens", status_code=201, tags=["identity"])
+    async def issue_token(
+        payload: TokenIssueBody, response: Response, actor: Actor
+    ) -> dict[str, Any]:
+        if actor.user_id is None or not actor.has_scope("token:manage"):
+            raise HouseholdError(
+                ErrorCode.AUTHORIZATION, "token-management scope required", status_code=403
             )
-            rows = result.scalars().all()
-        return [
-            {"id": row.id, "user_id": row.user_id, "assurance": row.assurance, "source": row.source}
-            for row in rows
-        ]
+        target_user_id = payload.user_id or actor.user_id
+        if target_user_id != actor.user_id and not actor.is_root:
+            raise HouseholdError(
+                ErrorCode.AUTHORIZATION,
+                "only the household root may provision another user's token",
+                status_code=403,
+            )
+        if payload.trusted_device and actor.assurance is not IdentityAssurance.TRUSTED_DEVICE:
+            raise HouseholdError(
+                ErrorCode.AUTHORIZATION,
+                "trusted-device assurance is required to provision a trusted device",
+                status_code=403,
+            )
+        if not actor.is_root and any(not actor.has_scope(scope) for scope in payload.scopes):
+            raise HouseholdError(
+                ErrorCode.AUTHORIZATION, "a token cannot gain new scopes", status_code=403
+            )
+        issued = await services.identity.issue_token(
+            actor.household_id,
+            target_user_id,
+            label=payload.label,
+            scopes=payload.scopes,
+            ttl_seconds=payload.ttl_seconds,
+            trusted_device=payload.trusted_device,
+        )
+        await audit_configuration(
+            actor,
+            "access_token_issued",
+            str(issued.session_id),
+            target_user_id=str(target_user_id),
+            trusted_device=payload.trusted_device,
+            expires_at=issued.expires_at.isoformat(),
+            scopes=payload.scopes,
+        )
+        response.headers["cache-control"] = "no-store"
+        return {
+            "bearer_token": issued.token,
+            "session_id": str(issued.session_id),
+            "trusted_device_id": (
+                str(issued.trusted_device_id) if issued.trusted_device_id else None
+            ),
+            "expires_at": issued.expires_at,
+            "notice": "This credential is shown once; do not place it in conversations or logs.",
+        }
+
+    @app.delete("/api/v1/sessions/{session_id}", status_code=204, tags=["identity"])
+    async def revoke_session(session_id: UUID, actor: Actor) -> None:
+        await services.identity.revoke_session(actor, session_id)
+        await audit_configuration(actor, "session_revoked", str(session_id))
 
     @app.get("/api/v1/confirmations", tags=["confirmations"])
     async def confirmations(actor: Actor) -> list[dict[str, Any]]:
@@ -639,7 +775,9 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
     @app.post("/api/v1/voice/requests", response_model=AgentResponse, tags=["voice"])
     async def voice_request(payload: VoiceAgentRequest, actor: Actor) -> AgentResponse:
         require_feature(configured.voice_profiles_enabled, "voice profiles")
-        if actor.role not in {UserRole.SERVICE, UserRole.ROOT}:
+        if actor.role not in {UserRole.SERVICE, UserRole.ROOT} or not actor.has_scope(
+            "voice:ingest"
+        ):
             raise HouseholdError(
                 ErrorCode.AUTHORIZATION,
                 "voice request ingestion requires a satellite service token",
@@ -698,8 +836,29 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
 
     @app.websocket("/api/v1/events")
     async def events(websocket: WebSocket) -> None:
-        token = websocket.query_params.get("token")
-        if not token:
+        # URL query credentials leak into proxy/access logs and browser history. Accept a normal
+        # Authorization header for non-browser clients or a bounded first-frame authentication
+        # message for browser clients. TLS remains required outside loopback.
+        if websocket.query_params.get("token") is not None:
+            await websocket.close(code=4401)
+            return
+        authorization = websocket.headers.get("authorization")
+        token: str | None = None
+        accepted = False
+        if authorization and authorization.lower().startswith("bearer "):
+            token = authorization.split(" ", 1)[1]
+        else:
+            await websocket.accept()
+            accepted = True
+            try:
+                auth_message = await asyncio.wait_for(websocket.receive_json(), timeout=5)
+                if isinstance(auth_message, dict) and auth_message.get("type") == "authenticate":
+                    candidate = auth_message.get("token")
+                    if isinstance(candidate, str):
+                        token = candidate
+            except (TimeoutError, ValueError, WebSocketDisconnect):
+                token = None
+        if token is None:
             await websocket.close(code=4401)
             return
         try:
@@ -707,9 +866,19 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
         except HouseholdError:
             await websocket.close(code=4401)
             return
-        await websocket.accept()
+        if not actor.has_scope("api:events"):
+            await websocket.close(code=4403)
+            return
+        if not accepted:
+            await websocket.accept()
+        await websocket.send_json({"type": "authenticated", "session_id": str(actor.session_id)})
         try:
             async for event in services.events.subscribe("*"):
+                try:
+                    actor = await services.identity.authenticate_token(token)
+                except HouseholdError:
+                    await websocket.close(code=4401)
+                    return
                 if event.household_id == actor.household_id:
                     await websocket.send_json(
                         {

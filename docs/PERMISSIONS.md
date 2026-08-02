@@ -31,6 +31,22 @@ Voice enrollment means the person does not announce their name. Recognized speak
 own actor, room, preferences, and permissions at medium assurance. Unknown speech can propose a
 door/garage action for root review, but no voice match can approve Level 4 by itself.
 
+## Sessions, tokens, and trusted devices
+
+- A bearer token is stored only as a digest and is bound to one persisted session.
+- New API tokens expire in 5 minutes to 365 days and use a closed scope set.
+- Users see and revoke their own sessions; only the unique root may administer another user's.
+- `trusted_device` is not accepted from a token field alone. The token, session, and active device
+  record must agree on household and user.
+- Provisioning a trusted-device token requires an already trusted-device actor. Root may provision
+  another family member's local device, while non-root users cannot mint broader scopes.
+- Voice recognition produces medium assurance and never creates a trusted-device record.
+- WebSocket tokens are sent in a header or first frame, never a query string.
+
+The development setup/root credential and demo credentials are long-lived local conveniences. A
+production pairing/passkey UI and hardware-backed device proof remain deferred; operators should
+mint expiring credentials and revoke the bootstrap credential after provisioning.
+
 ## Registry-owned baseline risk
 
 | Level | Examples | Balanced default |

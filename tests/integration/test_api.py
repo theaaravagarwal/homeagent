@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 
-from household_agent.api.app import create_app
+from household_agent.api.app import RateLimiter, create_app
 from household_agent.config import Settings
 from household_agent.container import Container
 from household_agent.models.gateway import FakeModelProvider
@@ -36,7 +36,14 @@ async def test_health_readiness_auth_and_home_api(backend: SeededBackend) -> Non
         rooms = await client.get("/api/v1/rooms", headers=auth(backend, "aarav"))
         devices = await client.get("/api/v1/devices", headers=auth(backend, "aarav"))
         assert len(rooms.json()) == 7
-        assert len(devices.json()) >= 14
+        assert len(devices.json()) >= 10
+        assert not any(item["sensitive"] for item in devices.json())
+        root_devices = await client.get("/api/v1/devices", headers=auth(backend, "root"))
+        sensitive = next(item for item in root_devices.json() if item["sensitive"])
+        guest_sensitive = await client.get(
+            f"/api/v1/devices/{sensitive['id']}/state", headers=auth(backend, "guest")
+        )
+        assert guest_sensitive.status_code == 403
         device_id = devices.json()[0]["id"]
         assert (
             await client.get(f"/api/v1/devices/{device_id}/state", headers=auth(backend, "aarav"))
@@ -298,9 +305,28 @@ async def test_request_size_rate_limit_and_bad_correlation(tmp_path) -> None:
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=second_app), base_url="http://test"
         ) as client:
+            invalid_length = await client.get("/health", headers={"content-length": "invalid"})
+            assert invalid_length.status_code == 400
             oversized = await client.post(
                 "/api/v1/setup",
                 headers={"content-length": "2000"},
                 content=b"{}",
             )
             assert oversized.status_code == 413
+
+            async def chunks() -> AsyncIterator[bytes]:
+                yield b"x" * 600
+                yield b"y" * 600
+
+            chunked = await client.post(
+                "/api/v1/setup", content=chunks(), headers={"content-type": "application/json"}
+            )
+            assert chunked.status_code == 413
+
+
+def test_rate_limiter_bounds_identity_bucket_memory() -> None:
+    limiter = RateLimiter(limit=2, max_buckets=2)
+    assert limiter.check("first")
+    assert limiter.check("second")
+    assert limiter.check("third")
+    assert list(limiter.requests) == ["second", "third"]

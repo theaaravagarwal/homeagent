@@ -61,7 +61,15 @@ GET  /api/v1/audit/verify
 GET  /api/v1/integrations/health
 GET  /api/v1/hardware/onboarding
 GET  /api/v1/mcp/status
+POST /api/v1/auth/tokens
+GET  /api/v1/sessions
+DELETE /api/v1/sessions/{id}
 ```
+
+Token-issuing responses are intentionally non-cacheable and show the credential once. Browser
+WebSockets connect to `/api/v1/events` and send
+`{"type":"authenticate","token":"<credential>"}` as the first frame; non-browser clients may
+use the Authorization header. Do not put credentials in the WebSocket URL.
 
 ## Scenarios A–H
 

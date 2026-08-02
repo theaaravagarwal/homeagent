@@ -7,6 +7,13 @@ bearer/service identity; the voice ingress may replace the service actor with a 
 speaker match. A deterministic parser handles common commands. Otherwise, a central orchestrator
 selects one bounded specialist tool set and calls an eligible local model.
 
+Bearer credentials are digested and bound to an expiring, revocable session. A credential that
+claims `trusted_device` assurance must also reference an active registered device belonging to the
+same user and household; the service derives assurance from that binding on every request. Tokens
+carry a closed local scope set and cannot use their own API to gain scopes. Session metadata is
+self-visible, with root-only household administration. Last-seen writes are coalesced to reduce
+SQLite/flash churn.
+
 The resulting typed invocation passes through the closed registry, resource resolver,
 authorization service, registry-owned risk, privacy router, confirmation service, executor, and
 audit service. A model never receives a database handle, secret provider, arbitrary URL, shell,
@@ -101,6 +108,13 @@ protecting and recovering the master key.
 
 The chain is tamper-evident, not tamper-proof: a privileged database attacker can rebuild it.
 Confirmation payloads and idempotency keys are independently bound to canonical action hashes.
+
+HTTP request bodies are bounded at the ASGI message boundary even without an honest
+`Content-Length`; rate-limit identity buckets have a fixed memory ceiling. Rate limiting remains
+per-process and is therefore defense in depth for the single-process appliance profile, not a
+distributed quota. WebSockets reject URL query credentials and accept either an Authorization
+header or a five-second first-frame authentication message. Session revocation is rechecked before
+each delivered event; a quiet already-connected socket is not proactively pushed closed yet.
 
 ## Deployment and Pi baseline
 

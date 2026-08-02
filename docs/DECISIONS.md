@@ -37,6 +37,13 @@ architecture; they are not claims that deferred physical/provider integrations h
     capable tests, migration drift, scenarios, and wheel smoke checks. A QEMU/buildx job proves the
     base control-plane image can be constructed for ARM64; actual Pi performance remains a hardware
     measurement, not a CI claim.
+13. **Trusted assurance is a three-way persisted binding.** A bearer claim alone cannot elevate an
+    actor. Token, revocable session, and registered device must agree on household and user. Voice
+    remains medium assurance, and future passkey/trusted-phone providers can replace the local
+    provisioning ceremony without changing policy semantics.
+14. **WebSocket URLs never carry credentials.** Non-browser clients use the Authorization header;
+    browsers use a bounded first authentication frame. This avoids routine URL/access-log leakage,
+    while TLS and future proactive revocation notification remain deployment work.
 
 Primary references:
 

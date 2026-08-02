@@ -31,6 +31,22 @@ class SetupBody(ApiModel):
     root_slug: str = Field(default="owner", pattern=r"^[a-z][a-z0-9_-]{1,31}$")
 
 
+class TokenIssueBody(ApiModel):
+    user_id: UUID | None = None
+    label: str = Field(min_length=1, max_length=100)
+    ttl_seconds: int = Field(default=2_592_000, ge=300, le=31_536_000)
+    trusted_device: bool = False
+    scopes: list[str] = Field(default_factory=lambda: ["api:*"], min_length=1, max_length=20)
+
+    @field_validator("scopes")
+    @classmethod
+    def valid_scopes(cls, values: list[str]) -> list[str]:
+        allowed = {"api:*", "token:manage", "voice:ingest"}
+        if len(values) != len(set(values)) or any(value not in allowed for value in values):
+            raise ValueError("token scopes must be unique supported local scopes")
+        return values
+
+
 class UserUpdate(ApiModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=100)
     role: UserRole | None = None

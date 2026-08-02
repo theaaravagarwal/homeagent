@@ -15,10 +15,12 @@ from sqlalchemy import select, text
 from household_agent import __version__
 from household_agent.config import get_settings
 from household_agent.container import Container
-from household_agent.domain.schemas import AgentRequest
+from household_agent.domain.enums import UserRole
+from household_agent.domain.schemas import AgentRequest, ToolInvocation
 from household_agent.errors import HouseholdError
+from household_agent.identity.service import ActorContext
 from household_agent.persistence.backup import BackupError
-from household_agent.persistence.database import ConfirmationRow, DeviceRow, IntegrationRow
+from household_agent.persistence.database import ConfirmationRow, IntegrationRow
 from household_agent.simulation.scenarios import ScenarioRunner
 
 app = typer.Typer(help="Local-first household assistant backend")
@@ -40,6 +42,12 @@ async def _container() -> Container:
     container = Container(get_settings())
     await container.initialize()
     return container
+
+
+async def _demo_actor(container: Container, user: str) -> ActorContext:
+    if not container.settings.demo_mode:
+        raise typer.BadParameter("--user impersonation is demo-mode only")
+    return await container.identity.demo_actor(user)
 
 
 @app.command()
@@ -143,9 +151,7 @@ def chat(
     """Send one request or start a tiny interactive demo session."""
 
     async def one(container: Container, text_value: str) -> None:
-        if not container.settings.demo_mode:
-            raise typer.BadParameter("--user impersonation is demo-mode only")
-        actor = await container.identity.demo_actor(user)
+        actor = await _demo_actor(container, user)
         try:
             response = await container.orchestrator.handle(AgentRequest(text=text_value), actor)
             typer.echo(json.dumps(response.model_dump(mode="json"), indent=2))
@@ -171,14 +177,16 @@ def chat(
 
 
 @devices_app.command("list")
-def devices_list() -> None:
+def devices_list(user: Annotated[str, typer.Option("--user")] = "root") -> None:
     async def run() -> None:
         container = await _container()
         try:
-            household_id = await container.identity.default_household_id()
-            devices = await container.home.list_devices(household_id)
-            for device in devices:
-                typer.echo(f"{device.id}  {device.name:<28} {device.state.values}")
+            actor = await _demo_actor(container, user)
+            response = await container.orchestrator.handle_invocation(
+                ToolInvocation(tool_name="home.list_devices", arguments={}), actor
+            )
+            for device in response.data["devices"]:
+                typer.echo(f"{device['id']}  {device['name']:<28} {device['state']['values']}")
         finally:
             await container.close()
 
@@ -186,20 +194,18 @@ def devices_list() -> None:
 
 
 @devices_app.command("state")
-def device_state(device: str) -> None:
+def device_state(device: str, user: Annotated[str, typer.Option("--user")] = "root") -> None:
     async def run() -> None:
         container = await _container()
         try:
-            async with container.database.session() as session:
-                result = await session.execute(select(DeviceRow).where(DeviceRow.slug == device))
-                row = result.scalar_one_or_none()
-            if row is None:
-                raise typer.BadParameter("unknown device slug")
-            typer.echo(
-                json.dumps(
-                    {"name": row.name, "state": row.state, "available": row.available}, indent=2
-                )
+            actor = await _demo_actor(container, user)
+            response = await container.orchestrator.handle_invocation(
+                ToolInvocation(
+                    tool_name="home.get_device_state", arguments={"device_slug": device}
+                ),
+                actor,
             )
+            typer.echo(json.dumps(response.data, indent=2))
         finally:
             await container.close()
 
@@ -207,12 +213,20 @@ def device_state(device: str) -> None:
 
 
 @confirmations_app.command("list")
-def confirmations_list() -> None:
+def confirmations_list(user: Annotated[str, typer.Option("--user")] = "root") -> None:
     async def run() -> None:
         container = await _container()
         try:
-            household_id = await container.identity.default_household_id()
-            for item in await container.confirmations.get_pending(household_id):
+            actor = await _demo_actor(container, user)
+            pending = await container.confirmations.get_pending(actor.household_id)
+            visible = [
+                item
+                for item in pending
+                if actor.is_root
+                or item.requesting_user_id == actor.user_id
+                or (item.requesting_user_id is None and actor.role in item.eligible_approver_roles)
+            ]
+            for item in visible:
                 typer.echo(
                     f"{item.id}  risk={int(item.risk_level)}  "
                     f"{item.explanation}  hash={item.action_hash}"
@@ -246,13 +260,42 @@ def confirmation_approve(
     asyncio.run(run())
 
 
-@audit_app.command("list")
-def audit_list(limit: int = 30) -> None:
+@confirmations_app.command("reject")
+def confirmation_reject(
+    confirmation_id: UUID,
+    user: Annotated[str, typer.Option("--user")] = "root",
+) -> None:
     async def run() -> None:
         container = await _container()
         try:
-            household_id = await container.identity.default_household_id()
-            events = await container.audit.list(household_id, limit)
+            actor = await _demo_actor(container, user)
+            async with container.database.session() as session:
+                row = await session.get(ConfirmationRow, str(confirmation_id))
+            if row is None:
+                raise typer.BadParameter("confirmation not found")
+            await container.orchestrator.reject_confirmation(
+                confirmation_id, actor, row.action_hash
+            )
+            typer.echo(json.dumps({"status": "rejected", "id": str(confirmation_id)}, indent=2))
+        finally:
+            await container.close()
+
+    asyncio.run(run())
+
+
+@audit_app.command("list")
+def audit_list(limit: int = 30, user: Annotated[str, typer.Option("--user")] = "root") -> None:
+    async def run() -> None:
+        container = await _container()
+        try:
+            actor = await _demo_actor(container, user)
+            if actor.role not in {
+                UserRole.ROOT,
+                UserRole.SUPERUSER,
+                UserRole.ADMINISTRATOR,
+            }:
+                raise typer.BadParameter("administrator access required")
+            events = await container.audit.list(actor.household_id, limit)
             for event in events:
                 typer.echo(
                     f"{event.created_at.isoformat()} {event.event_type.value:<30} {event.detail}"

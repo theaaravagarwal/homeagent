@@ -24,6 +24,10 @@ typed tool invocation, local simulations, and Scenarios A–H. It contains no pr
   wrong-key, overwrite, permissions, migration, and restored-data checks.
 - GitHub Actions definition for quality/wheel gates and ARM64 image construction. The workflow is
   committed configuration; it has not yet run on a GitHub-hosted runner.
+- Scoped expiring tokens, revocable/private sessions, device-bound trusted assurance, migration of
+  legacy credentials, self/root session administration, and once-only non-cacheable issuance.
+- WebSocket header/first-frame authentication with URL-token rejection, bounded chunked request
+  bodies, bounded rate-limit identity memory, and policy-routed direct home API/CLI reads.
 
 ## Partial baselines (honestly not production-complete)
 
@@ -47,19 +51,23 @@ flows; public deployment; multi-home/high availability.
 ## Exact verification results (2026-08-02, current worktree)
 
 - Python: 3.12.13 on WSL2 x86_64.
-- `uv run ruff format --check .`: pass (107 files already formatted).
+- `uv run ruff format --check .`: pass (109 files already formatted).
 - `uv run ruff check .`: pass (`All checks passed!`).
 - `uv run mypy src`: pass (`Success: no issues found in 70 source files`).
-- `uv run pytest -q`: 139 passed in 8.73 seconds.
-- `uv run pytest --cov=src/household_agent --cov-report=term-missing`: 139 passed in
-  15.39 seconds; 87.84% overall branch-aware coverage; configured 85% gate passed.
+- `uv run pytest -q`: 145 passed in 12.91 seconds before the last identity edge-case tests;
+  the subsequent coverage run executed the final 148-test suite successfully.
+- `uv run pytest --cov=src/household_agent --cov-report=term-missing`: 148 passed in
+  22.03 seconds; 88.10% overall branch-aware coverage; configured 85% gate passed. One upstream
+  FastAPI/Starlette TestClient deprecation warning was emitted by the installed dependency set.
 - Critical coverage from the JSON report: policy engine 98%; privacy router 100%; confirmation
-  service 100%; persistent policy service 100%; closed tool registry 100%; audit service 96%.
+  service 100%; persistent policy service 100%; closed tool registry 100%; audit service 96%;
+  identity service 94.19% statement coverage (89.32% branch-inclusive).
 - `uv run python scripts/verify_backend.py`: Scenarios A–H all passed; audit chain valid with 49
-  events; schema `0001_initial` current; fake model and simulated home ready.
-- `uv run python scripts/validate_packaging.py`: pass, ten required packaging/source files found.
+  events; schema `0002_identity_sessions` current; fake model and simulated home ready.
+- `uv run python scripts/validate_packaging.py`: pass, eleven required packaging/source files found.
 - Fresh-database `alembic upgrade head`, `alembic current`, and `alembic check`: pass;
-  `0001_initial (head)` and `No new upgrade operations detected`.
+  `0002_identity_sessions (head)` and `No new upgrade operations detected`. A legacy-token fixture
+  verified migration from `0001_initial` into real session/device bindings.
 - `uv build`: wheel and source distribution built successfully.
 - Fresh-wheel verification: the newly built wheel installed into an isolated Python 3.12
   environment; its packaged migration seeded a fresh database and `doctor` reported database,

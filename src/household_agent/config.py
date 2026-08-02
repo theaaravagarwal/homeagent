@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     log_json: bool = True
     request_limit_bytes: int = Field(default=65_536, ge=1024, le=10_485_760)
     rate_limit_per_minute: int = Field(default=60, ge=1, le=10_000)
+    rate_limit_max_buckets: int = Field(default=10_000, ge=100, le=1_000_000)
     privacy_default: PrivacyClass = PrivacyClass.LOCAL_ONLY
     voice_session_seconds: int = Field(default=300, ge=10, le=86_400)
     confirmation_ttl_seconds: int = Field(default=300, ge=10, le=86_400)

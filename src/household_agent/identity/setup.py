@@ -12,6 +12,8 @@ from household_agent.persistence.database import (
     Database,
     HouseholdRow,
     RoomRow,
+    SessionRow,
+    TrustedDeviceRow,
     UserRow,
 )
 from household_agent.security.secrets import hash_token, new_token
@@ -37,6 +39,8 @@ class HouseholdSetupService:
         root_id = uuid4()
         shared_room_id = uuid4()
         token = new_token()
+        session_id = uuid4()
+        trusted_device_id = uuid4()
         now = datetime.now(UTC)
         # The immediate transaction makes the count-and-create invariant safe across concurrent
         # processes sharing this local SQLite database.
@@ -81,15 +85,47 @@ class HouseholdSetupService:
             )
             await session.flush()
             session.add(
+                TrustedDeviceRow(
+                    id=str(trusted_device_id),
+                    household_id=str(household_id),
+                    user_id=str(root_id),
+                    label="Initial local root device",
+                    created_at=now,
+                    last_seen_at=None,
+                    revoked_at=None,
+                )
+            )
+            await session.flush()
+            session.add(
+                SessionRow(
+                    id=str(session_id),
+                    household_id=str(household_id),
+                    user_id=str(root_id),
+                    assurance=IdentityAssurance.TRUSTED_DEVICE.value,
+                    source="initial_setup",
+                    expires_at=None,
+                    client_label="Initial local root device",
+                    created_at=now,
+                    last_seen_at=None,
+                    revoked_at=None,
+                    trusted_device_id=str(trusted_device_id),
+                )
+            )
+            await session.flush()
+            session.add(
                 AuthTokenRow(
                     id=str(uuid4()),
                     token_digest=hash_token(token),
                     household_id=str(household_id),
                     user_id=str(root_id),
                     assurance=IdentityAssurance.TRUSTED_DEVICE.value,
-                    scopes=["root", "setup"],
+                    scopes=["api:*", "token:manage", "voice:ingest"],
                     expires_at=None,
                     revoked=False,
+                    session_id=str(session_id),
+                    trusted_device_id=str(trusted_device_id),
+                    created_at=now,
+                    last_used_at=None,
                 )
             )
         return household_id, root_id, token

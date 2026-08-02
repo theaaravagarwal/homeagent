@@ -68,8 +68,9 @@ or microphone arrives. Current checklist:
 - [x] Implement authenticated encrypted online backup and restore-to-new-file, plus operator CLI
   and tamper/wrong-key/overwrite tests.
 - [x] Add local quality gates and a GitHub Actions definition including wheel and ARM64 image builds.
-- [ ] Harden session/token issuance, expiry, revocation, trusted-device proof, API authorization,
-  WebSocket lifecycle, and multi-process rate-limit limitations.
+- [x] Harden session/token issuance, expiry, revocation, trusted-device binding, API authorization,
+  WebSocket credential transport, request sizing, and bounded rate-limit memory. Document the
+  intentional single-process/quiet-WebSocket limitations.
 - [ ] Add repeatable Ollama model evaluation, resource grounding, and bounded routing using the
   already-downloaded local models without making tests depend on Ollama.
 - [ ] Complete Home Assistant REST/event behavior against a stateful protocol fake, including

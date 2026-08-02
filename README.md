@@ -57,6 +57,8 @@ from the public internet.
   app packaging baselines.
 - WAL-mode SQLite with foreign-key enforcement, serialized authority transactions, immutable
   Alembic migrations, and authenticated encrypted backup/restore-to-new-file commands.
+- Device-bound high-assurance credentials, scoped expiring tokens, revocable sessions, private
+  session visibility, bounded request/rate-limit memory, and non-URL WebSocket authentication.
 
 ## Trusted-family setup without confirmation fatigue
 
@@ -137,6 +139,12 @@ Text confirmation is intentionally exact rather than a bare “yes”:
 confirm <confirmation-id> <action-hash>
 reject <confirmation-id> <action-hash>
 ```
+
+The API can mint a time-limited token at `POST /api/v1/auth/tokens` and revoke it through
+`DELETE /api/v1/sessions/{id}`. A token claiming trusted-device assurance is accepted only while
+its persisted session and registered device are active. Credentials are returned once with
+`Cache-Control: no-store`; the database retains only a digest. WebSocket clients authenticate with
+an `Authorization` header or the first JSON frame—query-string tokens are deliberately rejected.
 
 ## Quality gates
 

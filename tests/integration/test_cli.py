@@ -7,6 +7,7 @@ from typer.testing import CliRunner
 
 from household_agent.cli.app import app
 from household_agent.config import clear_settings_cache
+from household_agent.persistence.version import SCHEMA_REVISION
 
 runner = CliRunner()
 
@@ -57,7 +58,18 @@ def test_cli_demo_chat_devices_confirmations_audit_and_doctor(cli_environment: P
     )
     assert approved.exit_code == 0 and '"status": "executed"' in approved.output
 
-    audit = runner.invoke(app, ["audit", "list", "--limit", "5"])
+    reproposed = runner.invoke(app, ["chat", "Unlock the front door", "--user", "satellite"])
+    assert reproposed.exit_code == 0 and "pending_confirmation" in reproposed.output
+    second_pending = runner.invoke(app, ["confirmations", "list"])
+    second_id = re.search(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+        second_pending.output,
+    )
+    assert second_id is not None
+    rejected = runner.invoke(app, ["confirmations", "reject", second_id.group(0), "--user", "root"])
+    assert rejected.exit_code == 0 and '"status": "rejected"' in rejected.output
+
+    audit = runner.invoke(app, ["audit", "list", "--limit", "20"])
     assert audit.exit_code == 0 and "action_executed" in audit.output
     doctor = runner.invoke(app, ["doctor"])
     assert doctor.exit_code == 0 and '"database": "ready"' in doctor.output
@@ -85,7 +97,7 @@ def test_cli_encrypted_backup_and_restore(cli_environment: Path, tmp_path: Path)
 
     created = runner.invoke(app, ["database", "backup", str(backup)])
     assert created.exit_code == 0, created.output
-    assert '"schema_revision": "0001_initial"' in created.output
+    assert f'"schema_revision": "{SCHEMA_REVISION}"' in created.output
     assert backup.is_file()
 
     restore = runner.invoke(app, ["database", "restore", str(backup), str(restored)])

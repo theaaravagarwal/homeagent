@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from household_agent.audit.service import AuditService
 from household_agent.persistence.backup import BackupError, SQLiteBackupService
 from household_agent.persistence.database import Database, EmailRow, HouseholdRow
+from household_agent.persistence.version import SCHEMA_REVISION
 from household_agent.security.redaction import Redactor
 from household_agent.security.secrets import LocalKeyProvider
 from household_agent.simulation.seed import DEMO_HOUSEHOLD_ID
@@ -23,7 +24,7 @@ async def test_encrypted_backup_restores_complete_current_database(backend) -> N
         backend.container.backups.restore_to_new, backup_path, restored_path
     )
 
-    assert created.schema_revision == restored.schema_revision == "0001_initial"
+    assert created.schema_revision == restored.schema_revision == SCHEMA_REVISION
     assert stat.S_IMODE(backup_path.stat().st_mode) == 0o600
     assert stat.S_IMODE(restored_path.stat().st_mode) == 0o600
     # The envelope exposes only operational metadata, not SQLite or seeded content.

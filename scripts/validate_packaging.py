@@ -13,6 +13,7 @@ def main() -> None:
         Path("deploy/home-assistant-app/rootfs/etc/services.d/household-agent/run"),
         Path("migrations/env.py"),
         Path("migrations/versions/0001_initial_initial_schema.py"),
+        Path("migrations/versions/0002_identity_sessions.py"),
         Path("src/household_agent/models/__init__.py"),
         Path("src/household_agent/models/gateway.py"),
     ]
