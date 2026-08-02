@@ -448,6 +448,8 @@ voice = [
     { name = "numpy" },
     { name = "soundfile" },
     { name = "speechbrain" },
+    { name = "torch" },
+    { name = "torchaudio" },
 ]
 
 [package.metadata]
@@ -470,6 +472,8 @@ requires-dist = [
     { name = "speechbrain", marker = "extra == 'voice'", specifier = ">=1.0,<2" },
     { name = "sqlalchemy", specifier = ">=2.0.36,<3" },
     { name = "structlog", specifier = ">=24.4,<27" },
+    { name = "torch", marker = "extra == 'voice'", specifier = ">=2,<3" },
+    { name = "torchaudio", marker = "extra == 'voice'", specifier = ">=2,<3" },
     { name = "typer", specifier = ">=0.15,<1" },
     { name = "uvicorn", specifier = ">=0.34,<1" },
     { name = "webauthn", specifier = ">=2.2,<3" },

@@ -14,6 +14,9 @@ household member. It does not claim that the deterministic encoder recognizes re
 - `VoiceTurnProcessor`, which separates wake detection, transcript, and speaker match and never
   contains raw audio in its result.
 - Fake wake/STT providers and a deterministic speaker encoder for offline tests.
+- An opt-in SpeechBrain ECAPA-TDNN encoder using the reviewed
+  [`speechbrain/spkrec-ecapa-voxceleb`](https://huggingface.co/speechbrain/spkrec-ecapa-voxceleb)
+  model. It loads lazily, is CPU-bound by configuration, and is excluded from the base install.
 - AES-GCM encryption at rest for speaker templates with household/user associated data.
 - Unknown and ambiguous speaker results; matches provide only medium assurance.
 - Profile replacement, logical deletion, and encrypted export/import using a separate 256-bit
@@ -28,6 +31,8 @@ text-to-speech as stages rather than one authority decision; see the official
 ```bash
 uv run household-agent voice inspect-wav ./sample.wav
 uv run household-agent voice identify-wav ./sample.wav
+uv sync --extra dev --extra voice
+uv run python scripts/benchmark_speaker.py ./sample.wav
 ```
 
 Only mono/stereo uncompressed 16-bit PCM is accepted. The decoder validates encoded size, decoded
@@ -52,9 +57,16 @@ client-held public key.
 
 ## Residual limitations
 
-- The deterministic encoder is reproducible hashing, not biometric inference.
-- SpeechBrain is only an optional dependency/readiness placeholder; no model is selected or
-  downloaded.
+- The deterministic default is reproducible hashing, not biometric inference. Select the optional
+  provider with `HOUSEHOLD_AGENT_VOICE_SPEAKER_PROVIDER=speechbrain`; the first use downloads the
+  fixed public model unless its cache is already populated.
+- On the August 2, 2026 development machine, the official 3.261-second example produced a
+  192-dimensional unit-normalized embedding. A cached load took 1.784 seconds, warm inference took
+  0.108-0.132 seconds, and the process peaked near 805 MiB RSS. These are x86-64 measurements, not
+  Raspberry Pi acceptance data.
+- SpeechBrain and Torch add a large dependency/runtime footprint. They are never installed in the
+  ARM-friendly base environment and may prove too heavy for the eventual Pi; a LAN encoder remains
+  a valid deployment option.
 - No microphone, acoustic echo cancellation, wake-word engine, STT model, TTS engine, or satellite
   transport is active.
 - Recordings, synthesis, noise, twins/similar voices, and replay attacks remain relevant. Voice

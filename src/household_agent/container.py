@@ -59,7 +59,7 @@ from household_agent.simulation.seed import DemoSeeder
 from household_agent.skills.builtin import built_in_manifests
 from household_agent.skills.manifest import SkillRegistry
 from household_agent.tools.registry import ToolRegistry, build_builtin_registry
-from household_agent.voice.service import VoiceIdentityService
+from household_agent.voice.service import SpeechBrainSpeakerEncoder, VoiceIdentityService
 
 
 class Container:
@@ -138,7 +138,17 @@ class Container:
                 )
         else:
             self.home = SimulatedHomeGateway(self.database, self.events)
-        self.voice = VoiceIdentityService(self.database, self.keys, self.audit)
+        speaker_encoder = (
+            SpeechBrainSpeakerEncoder(
+                model_source=settings.voice_speechbrain_model,
+                cache_directory=settings.voice_model_cache_directory,
+            )
+            if settings.voice_speaker_provider == "speechbrain"
+            else None
+        )
+        self.voice = VoiceIdentityService(
+            self.database, self.keys, self.audit, encoder=speaker_encoder
+        )
         self.oauth = OAuthService(self.database, self.keys)
         self.calendar: CalendarProvider
         if settings.calendar_provider == "google":

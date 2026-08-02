@@ -101,3 +101,7 @@ def test_settings_bind_and_urls() -> None:
         _env_file=None,
     )
     assert configured.home_gateway == "home_assistant"
+    speechbrain = Settings(voice_speaker_provider="speechbrain", _env_file=None)
+    assert speechbrain.voice_speechbrain_model == "speechbrain/spkrec-ecapa-voxceleb"
+    with pytest.raises(ValidationError):
+        Settings(voice_speechbrain_model="someone/unreviewed", _env_file=None)

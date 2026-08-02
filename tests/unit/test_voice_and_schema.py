@@ -15,7 +15,11 @@ from household_agent.voice.interfaces import (
     FakeSpeechToTextProvider,
     FakeWakeWordDetector,
 )
-from household_agent.voice.service import DeterministicSpeakerEncoder, cosine_similarity
+from household_agent.voice.service import (
+    DeterministicSpeakerEncoder,
+    SpeechBrainSpeakerEncoder,
+    cosine_similarity,
+)
 
 
 def sample(value: int = 3) -> AudioSample:
@@ -79,6 +83,40 @@ def test_deterministic_speaker_encoder_and_cosine() -> None:
     asyncio.run(run())
     with pytest.raises(ValueError):
         cosine_similarity([1.0], [1.0, 2.0])
+
+
+def test_speechbrain_encoder_normalizes_injected_embedding() -> None:
+    async def run() -> None:
+        encoder = SpeechBrainSpeakerEncoder(
+            inference_override=lambda _audio: [2.0] * 192,
+        )
+        encoded = await encoder.encode(sample())
+        assert len(encoded) == 192
+        assert math.isclose(sum(value * value for value in encoded), 1.0)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "embedding",
+    [
+        [1.0] * 191,
+        [0.0] * 192,
+        [float("nan")] * 192,
+    ],
+)
+def test_speechbrain_encoder_rejects_invalid_embeddings(embedding: list[float]) -> None:
+    async def run() -> None:
+        encoder = SpeechBrainSpeakerEncoder(inference_override=lambda _audio: embedding)
+        with pytest.raises(HouseholdError, match="invalid speaker embedding"):
+            await encoder.encode(sample())
+
+    asyncio.run(run())
+
+
+def test_speechbrain_encoder_rejects_unreviewed_model() -> None:
+    with pytest.raises(ValueError, match="unreviewed"):
+        SpeechBrainSpeakerEncoder(model_source="someone/unreviewed")
 
 
 def test_closed_json_schema_validator() -> None:

@@ -63,6 +63,9 @@ class Settings(BaseSettings):
     custom_http_integrations_enabled: bool = True
     mcp_execution_enabled: bool = False
     voice_profiles_enabled: bool = True
+    voice_speaker_provider: Literal["deterministic", "speechbrain"] = "deterministic"
+    voice_speechbrain_model: str = "speechbrain/spkrec-ecapa-voxceleb"
+    voice_model_cache_directory: Path | None = None
     revoked_credential_retention_days: int = Field(default=30, ge=1, le=3650)
     passkeys_enabled: bool = True
     webauthn_rp_id: str = Field(default="localhost", min_length=1, max_length=253)
@@ -154,6 +157,13 @@ class Settings(BaseSettings):
         if len(normalized) != len(set(normalized)):
             raise ValueError("WebAuthn origins must be unique")
         return normalized
+
+    @field_validator("voice_speechbrain_model")
+    @classmethod
+    def fixed_speechbrain_model(cls, value: str) -> str:
+        if value != "speechbrain/spkrec-ecapa-voxceleb":
+            raise ValueError("only the reviewed SpeechBrain speaker model is allowed")
+        return value
 
     @field_validator("home_assistant_mapping_file", mode="before")
     @classmethod

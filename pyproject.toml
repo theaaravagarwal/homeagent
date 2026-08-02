@@ -32,6 +32,8 @@ voice = [
   "numpy>=2,<3",
   "soundfile>=0.13,<1",
   "speechbrain>=1.0,<2",
+  "torch>=2,<3",
+  "torchaudio>=2,<3",
 ]
 dev = [
   "mypy>=1.14,<2",
@@ -69,6 +71,10 @@ strict = true
 plugins = ["pydantic.mypy"]
 packages = ["household_agent"]
 mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["speechbrain", "speechbrain.*", "torch", "torch.*", "torchaudio", "torchaudio.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 addopts = "-ra --strict-markers --strict-config"

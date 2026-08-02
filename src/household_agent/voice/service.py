@@ -1,11 +1,17 @@
 """Encrypted local speaker-profile enrollment and automatic identification."""
 
+import asyncio
 import base64
 import hashlib
 import json
 import math
 import os
+import sys
+from array import array
+from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 from cryptography.exceptions import InvalidTag
@@ -65,25 +71,118 @@ class DeterministicSpeakerEncoder:
 
 
 class SpeechBrainSpeakerEncoder:
-    """Optional ARM/LAN baseline loaded lazily so the Pi control plane stays small."""
+    """Optional reviewed ECAPA speaker encoder, loaded lazily outside the base install."""
 
-    name = "speechbrain-optional"
+    name = "speechbrain-ecapa-voxceleb"
     embedding_dimensions = 192
+
+    def __init__(
+        self,
+        *,
+        model_source: str = "speechbrain/spkrec-ecapa-voxceleb",
+        cache_directory: Path | None = None,
+        inference_override: Callable[[AudioSample], list[float]] | None = None,
+    ) -> None:
+        if model_source != "speechbrain/spkrec-ecapa-voxceleb":
+            raise ValueError("unreviewed SpeechBrain model source")
+        self.model_source = model_source
+        self.cache_directory = cache_directory or (
+            Path.home() / ".cache" / "household-agent" / "speechbrain"
+        )
+        self.inference_override = inference_override
+        self._classifier: Any | None = None
+        self._load_lock = asyncio.Lock()
 
     async def encode(self, audio: AudioSample) -> list[float]:
         audio.validate()
-        raise HouseholdError(
-            ErrorCode.INTEGRATION_UNAVAILABLE,
-            "SpeechBrain runtime is an optional voice extra and is not configured",
-            status_code=503,
-        )
+        try:
+            if self.inference_override is not None:
+                embedding = await asyncio.to_thread(self.inference_override, audio)
+            else:
+                async with self._load_lock:
+                    if self._classifier is None:
+                        self._classifier = await asyncio.to_thread(self._load_classifier)
+                embedding = await asyncio.to_thread(
+                    self._encode_with_classifier, self._classifier, audio
+                )
+        except ImportError as exc:
+            raise HouseholdError(
+                ErrorCode.INTEGRATION_UNAVAILABLE,
+                "SpeechBrain requires the optional voice extra",
+                status_code=503,
+            ) from exc
+        except HouseholdError:
+            raise
+        except Exception as exc:
+            raise HouseholdError(
+                ErrorCode.INTEGRATION_UNAVAILABLE,
+                "SpeechBrain speaker inference failed",
+                status_code=503,
+            ) from exc
+        if len(embedding) != self.embedding_dimensions or any(
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(float(value))
+            for value in embedding
+        ):
+            raise HouseholdError(
+                ErrorCode.TOOL_EXECUTION,
+                "SpeechBrain returned an invalid speaker embedding",
+                status_code=502,
+            )
+        try:
+            return _normalize([float(value) for value in embedding])
+        except ValueError as exc:
+            raise HouseholdError(
+                ErrorCode.TOOL_EXECUTION,
+                "SpeechBrain returned an invalid speaker embedding",
+                status_code=502,
+            ) from exc
 
     async def health(self) -> dict[str, object]:
         try:
-            import speechbrain  # type: ignore[import-not-found]  # noqa: F401
+            import speechbrain  # noqa: F401
+            import torch  # noqa: F401
+            import torchaudio  # noqa: F401
         except ImportError:
             return {"status": "disabled", "provider": self.name, "optional_extra": "voice"}
-        return {"status": "needs_configuration", "provider": self.name}
+        return {
+            "status": "ready" if self._classifier is not None else "available_unloaded",
+            "provider": self.name,
+            "model": self.model_source,
+            "dimensions": self.embedding_dimensions,
+            "biometric_quality": "experimental",
+        }
+
+    def _load_classifier(self) -> Any:
+        from speechbrain.inference.speaker import SpeakerRecognition
+
+        self.cache_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return SpeakerRecognition.from_hparams(
+            source=self.model_source,
+            savedir=str(self.cache_directory),
+            run_opts={"device": "cpu"},
+        )
+
+    @staticmethod
+    def _encode_with_classifier(classifier: Any, audio: AudioSample) -> list[float]:
+        import torch
+        import torchaudio.functional as audio_functions
+
+        samples = array("h")
+        samples.frombytes(audio.pcm_s16le)
+        if sys.byteorder != "little":
+            samples.byteswap()
+        values = list(samples)
+        if audio.channels == 2:
+            values = [
+                int((values[index] + values[index + 1]) / 2) for index in range(0, len(values), 2)
+            ]
+        waveform = torch.tensor(values, dtype=torch.float32).div_(32768.0)
+        if audio.sample_rate_hz != 16_000:
+            waveform = audio_functions.resample(waveform, audio.sample_rate_hz, 16_000)
+        encoded = classifier.encode_batch(waveform.unsqueeze(0)).squeeze()
+        return [float(value) for value in encoded.detach().cpu().tolist()]
 
 
 class VoiceIdentityService:

@@ -479,7 +479,7 @@ def soak(
             try:
                 await container.orchestrator.reject_confirmation(
                     pending.confirmation_id, root, action_hash
-            )
+                )
             except HouseholdError as exc:
                 if exc.code is not ErrorCode.CONFLICT:
                     raise
@@ -589,7 +589,7 @@ def test_scenario(name: str) -> None:
 @voice_app.command("doctor")
 def voice_doctor() -> None:
     try:
-        import speechbrain  # type: ignore[import-not-found]  # noqa: F401
+        import speechbrain  # noqa: F401
 
         available = True
     except ImportError:
