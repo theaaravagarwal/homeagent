@@ -1,5 +1,7 @@
 import asyncio
 import math
+import wave
+from io import BytesIO
 from uuid import uuid4
 
 import pytest
@@ -20,6 +22,16 @@ def sample(value: int = 3) -> AudioSample:
     return AudioSample(pcm_s16le=bytes([value, 0]) * 800, sample_rate_hz=8000)
 
 
+def wav_payload(audio: AudioSample) -> bytes:
+    target = BytesIO()
+    with wave.open(target, "wb") as output:
+        output.setnchannels(audio.channels)
+        output.setsampwidth(2)
+        output.setframerate(audio.sample_rate_hz)
+        output.writeframes(audio.pcm_s16le)
+    return target.getvalue()
+
+
 def test_audio_validation_and_fake_pipeline() -> None:
     audio = sample()
     audio.validate(maximum_seconds=1)
@@ -38,6 +50,20 @@ def test_audio_validation_and_fake_pipeline() -> None:
     asyncio.run(run())
     with pytest.raises(ValueError):
         AudioSample(pcm_s16le=b"\x01", sample_rate_hz=16000).validate()
+
+
+def test_bounded_wav_decoder(tmp_path) -> None:
+    audio = sample(4)
+    encoded = wav_payload(audio)
+    decoded = AudioSample.from_wav_bytes(encoded, maximum_seconds=1)
+    assert decoded == audio
+    path = tmp_path / "voice.wav"
+    path.write_bytes(encoded)
+    assert AudioSample.from_wav(path) == audio
+    with pytest.raises(ValueError, match="container"):
+        AudioSample.from_wav_bytes(b"not-a-wav")
+    with pytest.raises(ValueError, match="too long"):
+        AudioSample.from_wav_bytes(encoded, maximum_seconds=0.01)
 
 
 def test_deterministic_speaker_encoder_and_cosine() -> None:

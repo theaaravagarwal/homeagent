@@ -2,6 +2,7 @@
 
 import wave
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 from typing import Protocol
 from uuid import UUID
@@ -11,6 +12,9 @@ from household_agent.domain.schemas import (
     SpeechToTextResult,
     WakeWordEvent,
 )
+
+MAX_PCM_BYTES = 960_000
+MAX_WAV_BYTES = MAX_PCM_BYTES + 65_536
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,21 +35,41 @@ class AudioSample:
             raise ValueError("only mono or stereo audio is supported")
         if not self.pcm_s16le or len(self.pcm_s16le) % (self.channels * 2):
             raise ValueError("audio must contain complete signed 16-bit frames")
+        if len(self.pcm_s16le) > MAX_PCM_BYTES:
+            raise ValueError("audio sample exceeds the local byte limit")
         if self.duration_seconds > maximum_seconds:
             raise ValueError("audio sample is too long")
 
     @classmethod
     def from_wav(cls, path: Path) -> "AudioSample":
         """Load a bounded, uncompressed PCM WAV fixture without optional dependencies."""
-        with wave.open(str(path), "rb") as source:
-            if source.getsampwidth() != 2 or source.getcomptype() != "NONE":
-                raise ValueError("WAV must be uncompressed signed 16-bit PCM")
-            sample = cls(
-                pcm_s16le=source.readframes(source.getnframes()),
-                sample_rate_hz=source.getframerate(),
-                channels=source.getnchannels(),
-            )
-        sample.validate()
+        resolved = path.expanduser().resolve()
+        if not resolved.is_file() or resolved.stat().st_size > MAX_WAV_BYTES:
+            raise ValueError("WAV file is missing or exceeds the local byte limit")
+        return cls.from_wav_bytes(resolved.read_bytes())
+
+    @classmethod
+    def from_wav_bytes(cls, payload: bytes, *, maximum_seconds: float = 30) -> "AudioSample":
+        """Decode a bounded PCM WAV payload without retaining the container bytes."""
+        if not payload or len(payload) > MAX_WAV_BYTES:
+            raise ValueError("WAV payload is empty or exceeds the local byte limit")
+        try:
+            with wave.open(BytesIO(payload), "rb") as source:
+                if source.getsampwidth() != 2 or source.getcomptype() != "NONE":
+                    raise ValueError("WAV must be uncompressed signed 16-bit PCM")
+                expected_bytes = source.getnframes() * source.getnchannels() * source.getsampwidth()
+                if expected_bytes <= 0 or expected_bytes > MAX_PCM_BYTES:
+                    raise ValueError("WAV audio exceeds the local decoded-byte limit")
+                sample = cls(
+                    pcm_s16le=source.readframes(source.getnframes()),
+                    sample_rate_hz=source.getframerate(),
+                    channels=source.getnchannels(),
+                )
+        except (EOFError, wave.Error) as exc:
+            raise ValueError("WAV container is invalid") from exc
+        if len(sample.pcm_s16le) != expected_bytes:
+            raise ValueError("WAV audio data is truncated")
+        sample.validate(maximum_seconds=maximum_seconds)
         return sample
 
 

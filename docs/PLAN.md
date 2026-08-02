@@ -75,7 +75,7 @@ or microphone arrives. Current checklist:
   and bounded loopback/LAN/external routing without making tests depend on Ollama.
 - [x] Complete Home Assistant REST/event behavior against a stateful protocol fake, including
   reconnect/resubscribe and entity-registry reconciliation.
-- [ ] Add bounded WAV-to-voice-turn contracts, deterministic offline provider fakes, and safe
+- [x] Add bounded WAV-to-voice-turn contracts, deterministic offline provider fakes, and safe
   speaker-profile export/deletion/re-enrollment lifecycle without adding ML to the base install.
 - [ ] Mature fake OAuth provider lifecycle and reviewed custom-integration lifecycle while keeping
   executable MCP disabled without strong isolation.

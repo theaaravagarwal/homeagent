@@ -53,6 +53,10 @@ architecture; they are not claims that deferred physical/provider integrations h
 17. **Home Assistant discovery is inventory, not authority.** Only a reviewed local mapping can
     materialize an entity as a policy resource. Unmapped discovery is diagnostic and service calls
     remain a fixed allowlist. Live events are an optional extra to keep the base ARM image smaller.
+18. **Voice stages stay replaceable and non-authoritative.** PCM/WAV decoding, wake word, STT,
+    speaker matching, and trusted-device proof are distinct contracts. Profile exports are
+    re-encrypted with a caller-held key; actual biometric/provider selection awaits hardware
+    measurements, and speaker output remains below trusted-device assurance.
 
 Primary references:
 

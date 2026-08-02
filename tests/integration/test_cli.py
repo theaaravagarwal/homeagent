@@ -1,4 +1,5 @@
 import re
+import wave
 from importlib import import_module
 from pathlib import Path
 
@@ -75,6 +76,16 @@ def test_cli_demo_chat_devices_confirmations_audit_and_doctor(cli_environment: P
     assert doctor.exit_code == 0 and '"database": "ready"' in doctor.output
     voice = runner.invoke(app, ["voice", "doctor"])
     assert voice.exit_code == 0 and "core_voice_interfaces" in voice.output
+    wav_path = cli_environment.parent / "sample.wav"
+    with wave.open(str(wav_path), "wb") as output:
+        output.setnchannels(1)
+        output.setsampwidth(2)
+        output.setframerate(8000)
+        output.writeframes(bytes([3, 0]) * 800)
+    inspected = runner.invoke(app, ["voice", "inspect-wav", str(wav_path)])
+    assert inspected.exit_code == 0 and '"raw_audio_retained": false' in inspected.output
+    identified_wav = runner.invoke(app, ["voice", "identify-wav", str(wav_path)])
+    assert identified_wav.exit_code == 0 and '"status": "unknown"' in identified_wav.output
     scenario = runner.invoke(app, ["test-scenario", "a"])
     assert scenario.exit_code == 0 and '"passed": true' in scenario.output
 

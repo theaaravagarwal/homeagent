@@ -1,4 +1,5 @@
 import base64
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -7,8 +8,9 @@ import httpx
 from household_agent.api.app import RateLimiter, create_app
 from household_agent.config import Settings
 from household_agent.container import Container
+from household_agent.domain.enums import AuditEventType
 from household_agent.models.gateway import FakeModelProvider
-from household_agent.simulation.seed import DEMO_USERS
+from household_agent.simulation.seed import DEMO_HOUSEHOLD_ID, DEMO_USERS
 from tests.conftest import SeededBackend
 
 
@@ -207,6 +209,65 @@ async def test_voice_api_automatic_identity_and_level_four_boundary(
             },
         )
         assert security.json()["status"] == "pending_confirmation"
+
+
+async def test_voice_profile_portability_is_private_keyed_and_audited(
+    backend: SeededBackend,
+) -> None:
+    raw = bytes([8, 0]) * 1200
+    encoded = base64.b64encode(raw).decode()
+    export_key = base64.urlsafe_b64encode(os.urandom(32)).decode()
+    profile_path = f"/api/v1/voice/profiles/{DEMO_USERS['aarav']}"
+    async with client_for(backend) as client:
+        enrolled = await client.post(
+            f"{profile_path}/enroll",
+            headers=auth(backend, "aarav"),
+            json={"samples_base64": [encoded, encoded], "sample_rate_hz": 8000, "consent": True},
+        )
+        assert enrolled.status_code == 201
+        denied = await client.post(
+            f"{profile_path}/export",
+            headers=auth(backend, "guest"),
+            json={"export_key_base64": export_key},
+        )
+        assert denied.status_code == 403
+        exported = await client.post(
+            f"{profile_path}/export",
+            headers=auth(backend, "root"),
+            json={"export_key_base64": export_key},
+        )
+        assert exported.status_code == 200
+        bundle = exported.json()
+        assert "embedding" not in bundle
+        assert (
+            await client.delete(profile_path, headers=auth(backend, "aarav"))
+        ).status_code == 204
+        assert not await backend.container.consent.current(
+            DEMO_HOUSEHOLD_ID,
+            DEMO_USERS["aarav"],
+            "voiceprint",
+            "development-v1",
+        )
+        imported = await client.post(
+            f"{profile_path}/import",
+            headers=auth(backend, "aarav"),
+            json={"export_key_base64": export_key, "bundle": bundle, "consent": True},
+        )
+        assert imported.status_code == 201
+        assert await backend.container.consent.current(
+            DEMO_HOUSEHOLD_ID,
+            DEMO_USERS["aarav"],
+            "voiceprint",
+            "development-v1",
+        )
+        identified = await client.post(
+            "/api/v1/voice/identify",
+            headers=auth(backend, "satellite"),
+            json={"sample_base64": encoded, "sample_rate_hz": 8000},
+        )
+        assert identified.json()["user_id"] == str(DEMO_USERS["aarav"])
+    events = await backend.container.audit.list(DEMO_HOUSEHOLD_ID)
+    assert any(event.event_type is AuditEventType.PRIVATE_DATA_ROOT_ACCESS for event in events)
 
 
 async def test_hardware_tools_skills_and_sandbox_diagnostics(backend: SeededBackend) -> None:

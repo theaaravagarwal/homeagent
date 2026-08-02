@@ -32,6 +32,8 @@ def test_structured_sensitive_fields_are_redacted() -> None:
             "nested": [{"password": "hidden"}],
             "street_address": "55 Example Road",
             "full_name": "Fixture Person",
+            "export_key_base64": "sensitive-portability-key",
+            "encrypted_payload": "sensitive-biometric-ciphertext",
             "safe": "hello",
         }
     )
@@ -40,9 +42,11 @@ def test_structured_sensitive_fields_are_redacted() -> None:
         "nested": [{"password": "[REDACTED]"}],
         "street_address": "[REDACTED]",
         "full_name": "[REDACTED]",
+        "export_key_base64": "[REDACTED]",
+        "encrypted_payload": "[REDACTED]",
         "safe": "hello",
     }
-    assert count == 4
+    assert count == 6
 
 
 def endpoint(url: str, privacy: PrivacyClass, *, enabled: bool = True) -> ModelEndpoint:

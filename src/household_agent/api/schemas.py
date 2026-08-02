@@ -5,9 +5,10 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from household_agent.domain.enums import PolicyEffect, SafetyProfileName, UserRole
+from household_agent.domain.schemas import VoiceProfileExportBundle
 from household_agent.integrations.extensions.http import HttpConnectorManifest
 from household_agent.integrations.extensions.mcp import McpServerConfig
 from household_agent.skills.manifest import SkillManifest
@@ -107,9 +108,21 @@ class VoiceEnrollmentBody(ApiModel):
                 decoded = base64.b64decode(value, validate=True)
             except ValueError as exc:
                 raise ValueError("voice sample is not valid base64") from exc
-            if not decoded or len(decoded) > 960_000:
+            if not decoded or len(decoded) > 320_000:
                 raise ValueError("voice sample is empty or too large")
         return values
+
+    @model_validator(mode="after")
+    def bounded_audio(self) -> "VoiceEnrollmentBody":
+        samples = [base64.b64decode(item, validate=True) for item in self.samples_base64]
+        frame_bytes = self.channels * 2
+        if any(len(item) % frame_bytes for item in samples):
+            raise ValueError("voice sample must contain complete signed 16-bit frames")
+        if sum(len(item) for item in samples) > 1_000_000:
+            raise ValueError("voice enrollment exceeds the local aggregate byte limit")
+        if any(len(item) / (self.sample_rate_hz * frame_bytes) > 10 for item in samples):
+            raise ValueError("voice enrollment sample is too long")
+        return self
 
 
 class VoiceIdentifyBody(ApiModel):
@@ -128,6 +141,36 @@ class VoiceIdentifyBody(ApiModel):
             raise ValueError("voice sample is empty or too large")
         return value
 
+    @model_validator(mode="after")
+    def bounded_audio(self) -> "VoiceIdentifyBody":
+        sample = base64.b64decode(self.sample_base64, validate=True)
+        frame_bytes = self.channels * 2
+        if len(sample) % frame_bytes:
+            raise ValueError("voice sample must contain complete signed 16-bit frames")
+        if len(sample) / (self.sample_rate_hz * frame_bytes) > 30:
+            raise ValueError("voice sample is too long")
+        return self
+
 
 class VoiceAgentRequest(VoiceIdentifyBody):
     text: str = Field(min_length=1, max_length=8192)
+
+
+class VoiceProfileExportBody(ApiModel):
+    export_key_base64: str
+
+    @field_validator("export_key_base64")
+    @classmethod
+    def valid_export_key(cls, value: str) -> str:
+        try:
+            decoded = base64.b64decode(value.encode(), altchars=b"-_", validate=True)
+        except ValueError as exc:
+            raise ValueError("voice-profile export key is invalid") from exc
+        if len(decoded) != 32:
+            raise ValueError("voice-profile export key must decode to 32 bytes")
+        return value
+
+
+class VoiceProfileImportBody(VoiceProfileExportBody):
+    bundle: VoiceProfileExportBundle
+    consent: bool

@@ -32,6 +32,8 @@ from household_agent.api.schemas import (
     VoiceAgentRequest,
     VoiceEnrollmentBody,
     VoiceIdentifyBody,
+    VoiceProfileExportBody,
+    VoiceProfileImportBody,
 )
 from household_agent.config import Settings, get_settings
 from household_agent.container import Container
@@ -48,6 +50,7 @@ from household_agent.domain.schemas import (
     ProblemDetail,
     SafetyRule,
     ToolInvocation,
+    VoiceProfileExportBundle,
 )
 from household_agent.errors import AuthenticationError, ErrorCode, HouseholdError
 from household_agent.hardware.onboarding import OnboardingPlanner
@@ -772,6 +775,79 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
         )
         return (await services.voice.identify(actor.household_id, sample)).model_dump(mode="json")
 
+    @app.post(
+        "/api/v1/voice/profiles/{user_id}/export",
+        response_model=VoiceProfileExportBundle,
+        tags=["voice"],
+    )
+    async def export_voice_profile(
+        user_id: UUID, payload: VoiceProfileExportBody, actor: Actor
+    ) -> VoiceProfileExportBundle:
+        require_feature(configured.voice_profiles_enabled, "voice profiles")
+        if actor.user_id != user_id and not actor.is_root:
+            raise HouseholdError(
+                ErrorCode.AUTHORIZATION,
+                "users may export only their own voice profile",
+                status_code=403,
+            )
+        if actor.user_id != user_id:
+            await services.audit.append(
+                actor.household_id,
+                AuditEventType.PRIVATE_DATA_ROOT_ACCESS,
+                actor_user_id=actor.user_id,
+                detail={"resource_type": "voice_profile", "target_user_id": str(user_id)},
+            )
+        bundle = await services.voice.export_profile(
+            actor.household_id,
+            user_id,
+            base64.b64decode(payload.export_key_base64.encode(), altchars=b"-_", validate=True),
+        )
+        await audit_configuration(actor, "voice_profile_exported", str(user_id))
+        return bundle
+
+    @app.post(
+        "/api/v1/voice/profiles/{user_id}/import",
+        status_code=201,
+        tags=["voice"],
+    )
+    async def import_voice_profile(
+        user_id: UUID, payload: VoiceProfileImportBody, actor: Actor
+    ) -> dict[str, Any]:
+        require_feature(configured.voice_profiles_enabled, "voice profiles")
+        if actor.user_id != user_id and not actor.is_root:
+            raise HouseholdError(
+                ErrorCode.AUTHORIZATION,
+                "users may import only their own voice profile",
+                status_code=403,
+            )
+        async with services.database.session() as session:
+            target = await session.get(UserRow, str(user_id))
+        if target is None or target.household_id != str(actor.household_id):
+            raise HouseholdError(ErrorCode.NOT_FOUND, "voice user not found", status_code=404)
+        if target.role == UserRole.CHILD.value and not actor.is_root:
+            raise HouseholdError(
+                ErrorCode.AUTHORIZATION,
+                "a child voice profile requires household-root enrollment",
+                status_code=403,
+            )
+        profile_id = await services.voice.import_profile(
+            actor.household_id,
+            user_id,
+            payload.bundle,
+            base64.b64decode(payload.export_key_base64.encode(), altchars=b"-_", validate=True),
+            consent=payload.consent,
+        )
+        await services.consent.record(
+            actor.household_id,
+            user_id,
+            "voiceprint",
+            "development-v1",
+            granted=payload.consent,
+            evidence={"source": "encrypted_local_import"},
+        )
+        await audit_configuration(actor, "voice_profile_imported", str(profile_id))
+        return {"profile_id": str(profile_id), "raw_audio_retained": False}
+
     @app.post("/api/v1/voice/requests", response_model=AgentResponse, tags=["voice"])
     async def voice_request(payload: VoiceAgentRequest, actor: Actor) -> AgentResponse:
         require_feature(configured.voice_profiles_enabled, "voice profiles")
@@ -809,6 +885,14 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
                 ErrorCode.AUTHORIZATION, "users may delete only their own voice", status_code=403
             )
         await services.voice.delete(actor.household_id, user_id)
+        await services.consent.record(
+            actor.household_id,
+            user_id,
+            "voiceprint",
+            "development-v1",
+            granted=False,
+            evidence={"source": "profile_deletion"},
+        )
         await audit_configuration(actor, "voice_profile_deleted", str(user_id))
 
     @app.get("/api/v1/hardware/status", tags=["hardware"])

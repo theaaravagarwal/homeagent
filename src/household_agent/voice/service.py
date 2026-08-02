@@ -1,16 +1,24 @@
 """Encrypted local speaker-profile enrollment and automatic identification."""
 
+import base64
 import hashlib
 import json
 import math
+import os
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from sqlalchemy import select
 
 from household_agent.audit.service import AuditService
 from household_agent.domain.enums import AuditEventType, SpeakerMatchStatus
-from household_agent.domain.schemas import IdentityEvidence, SpeakerMatch
+from household_agent.domain.schemas import (
+    IdentityEvidence,
+    SpeakerMatch,
+    VoiceProfileExportBundle,
+)
 from household_agent.errors import AuthorizationError, ErrorCode, HouseholdError, NotFoundError
 from household_agent.persistence.database import Database, UserRow, VoiceProfileRow
 from household_agent.security.secrets import MasterKeyProvider
@@ -117,16 +125,35 @@ class VoiceIdentityService:
                 for index in range(len(embeddings[0]))
             ]
         )
+        return await self._store_embedding(
+            household_id,
+            user_id,
+            centroid,
+            threshold=threshold,
+            consent_at=datetime.now(UTC),
+        )
+
+    async def _store_embedding(
+        self,
+        household_id: UUID,
+        user_id: UUID,
+        embedding: list[float],
+        *,
+        threshold: float,
+        consent_at: datetime,
+    ) -> UUID:
         associated = self._associated_data(household_id, user_id)
         encrypted = self.keys.encrypt(
-            json.dumps(centroid, separators=(",", ":")).encode(),
+            json.dumps(embedding, separators=(",", ":")).encode(),
             associated_data=associated,
         )
         profile_id = uuid4()
-        now = datetime.now(UTC)
         async with self.database.session() as session:
             result = await session.execute(
-                select(VoiceProfileRow).where(VoiceProfileRow.user_id == str(user_id))
+                select(VoiceProfileRow).where(
+                    VoiceProfileRow.household_id == str(household_id),
+                    VoiceProfileRow.user_id == str(user_id),
+                )
             )
             row = result.scalar_one_or_none()
             if row is None:
@@ -140,7 +167,7 @@ class VoiceIdentityService:
                         key_version=self.keys.key_version,
                         threshold=threshold,
                         enabled=True,
-                        consent_at=now,
+                        consent_at=consent_at,
                     )
                 )
             else:
@@ -150,8 +177,119 @@ class VoiceIdentityService:
                 row.key_version = self.keys.key_version
                 row.threshold = threshold
                 row.enabled = True
-                row.consent_at = now
+                row.consent_at = consent_at
         return profile_id
+
+    async def export_profile(
+        self, household_id: UUID, user_id: UUID, export_key: bytes
+    ) -> VoiceProfileExportBundle:
+        """Re-encrypt a profile for portability; plaintext never leaves this method."""
+        self._validate_export_key(export_key)
+        async with self.database.session() as session:
+            result = await session.execute(
+                select(VoiceProfileRow).where(
+                    VoiceProfileRow.household_id == str(household_id),
+                    VoiceProfileRow.user_id == str(user_id),
+                )
+            )
+            row = result.scalar_one_or_none()
+        if row is None:
+            raise NotFoundError("voice profile not found")
+        plaintext = self.keys.decrypt(
+            row.encrypted_embedding,
+            associated_data=self._associated_data(household_id, user_id),
+        )
+        embedding = self._validate_embedding(
+            json.loads(plaintext), self.encoder.embedding_dimensions
+        )
+        exported_at = datetime.now(UTC)
+        metadata = self._export_metadata(
+            household_id,
+            user_id,
+            row.provider,
+            len(embedding),
+            row.threshold,
+            exported_at,
+        )
+        nonce = os.urandom(12)
+        encrypted = AESGCM(export_key).encrypt(
+            nonce,
+            json.dumps({"embedding": embedding}, separators=(",", ":")).encode(),
+            metadata,
+        )
+        return VoiceProfileExportBundle(
+            household_id=household_id,
+            user_id=user_id,
+            provider=row.provider,
+            embedding_dimensions=len(embedding),
+            threshold=row.threshold,
+            exported_at=exported_at,
+            encrypted_payload=base64.urlsafe_b64encode(nonce + encrypted).decode(),
+        )
+
+    async def import_profile(
+        self,
+        household_id: UUID,
+        user_id: UUID,
+        bundle: VoiceProfileExportBundle,
+        export_key: bytes,
+        *,
+        consent: bool,
+    ) -> UUID:
+        """Restore a compatible encrypted export as an explicit re-enrollment."""
+        if not consent:
+            raise AuthorizationError("explicit voice-profile consent is required")
+        self._validate_export_key(export_key)
+        if bundle.household_id != household_id or bundle.user_id != user_id:
+            raise AuthorizationError("voice-profile export belongs to another identity")
+        if (
+            bundle.provider != self.encoder.name
+            or bundle.embedding_dimensions != self.encoder.embedding_dimensions
+        ):
+            raise HouseholdError(
+                ErrorCode.VALIDATION,
+                "voice-profile export is incompatible with the configured speaker provider",
+                status_code=422,
+            )
+        async with self.database.session() as session:
+            user = await session.get(UserRow, str(user_id))
+        if user is None or user.household_id != str(household_id):
+            raise NotFoundError("enrollment user not found")
+        try:
+            raw = base64.b64decode(bundle.encrypted_payload.encode(), altchars=b"-_", validate=True)
+            if len(raw) < 29:
+                raise ValueError("encrypted voice-profile payload is truncated")
+            plaintext = AESGCM(export_key).decrypt(
+                raw[:12],
+                raw[12:],
+                self._export_metadata(
+                    bundle.household_id,
+                    bundle.user_id,
+                    bundle.provider,
+                    bundle.embedding_dimensions,
+                    bundle.threshold,
+                    bundle.exported_at,
+                ),
+            )
+            payload = json.loads(plaintext)
+        except (InvalidTag, ValueError, json.JSONDecodeError) as exc:
+            raise HouseholdError(
+                ErrorCode.VALIDATION,
+                "voice-profile export could not be authenticated",
+                status_code=422,
+            ) from exc
+        if not isinstance(payload, dict) or set(payload) != {"embedding"}:
+            raise HouseholdError(
+                ErrorCode.VALIDATION, "voice-profile export payload is invalid", status_code=422
+            )
+        embedding = self._validate_embedding(payload["embedding"], bundle.embedding_dimensions)
+        return await self._store_embedding(
+            household_id,
+            user_id,
+            embedding,
+            threshold=bundle.threshold,
+            consent_at=datetime.now(UTC),
+        )
 
     async def identify(self, household_id: UUID, sample: AudioSample) -> SpeakerMatch:
         probe = await self.encoder.encode(sample)
@@ -230,3 +368,53 @@ class VoiceIdentityService:
     @staticmethod
     def _associated_data(household_id: UUID, user_id: UUID) -> bytes:
         return f"voice-profile:{household_id}:{user_id}".encode()
+
+    @staticmethod
+    def _validate_export_key(export_key: bytes) -> None:
+        if len(export_key) != 32:
+            raise ValueError("voice-profile export key must be exactly 32 bytes")
+
+    @staticmethod
+    def _validate_embedding(value: object, dimensions: int) -> list[float]:
+        if not isinstance(value, list) or len(value) != dimensions:
+            raise HouseholdError(
+                ErrorCode.VALIDATION, "voice-profile embedding is invalid", status_code=422
+            )
+        if any(isinstance(item, bool) or not isinstance(item, (int, float)) for item in value):
+            raise HouseholdError(
+                ErrorCode.VALIDATION, "voice-profile embedding is invalid", status_code=422
+            )
+        embedding = [float(item) for item in value]
+        if any(not math.isfinite(item) for item in embedding):
+            raise HouseholdError(
+                ErrorCode.VALIDATION, "voice-profile embedding is invalid", status_code=422
+            )
+        try:
+            return _normalize(embedding)
+        except ValueError as exc:
+            raise HouseholdError(
+                ErrorCode.VALIDATION, "voice-profile embedding is invalid", status_code=422
+            ) from exc
+
+    @staticmethod
+    def _export_metadata(
+        household_id: UUID,
+        user_id: UUID,
+        provider: str,
+        dimensions: int,
+        threshold: float,
+        exported_at: datetime,
+    ) -> bytes:
+        return json.dumps(
+            {
+                "format_version": "voice-profile-export-v1",
+                "household_id": str(household_id),
+                "user_id": str(user_id),
+                "provider": provider,
+                "embedding_dimensions": dimensions,
+                "threshold": threshold,
+                "exported_at": exported_at.isoformat(),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()

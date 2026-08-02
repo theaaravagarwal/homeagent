@@ -118,11 +118,14 @@ AES-GCM-encrypted embedding. Raw samples are not retained. It is explicitly not 
 
 ```bash
 uv run household-agent voice doctor
+uv run household-agent voice inspect-wav ./sample.wav
+uv run household-agent voice identify-wav ./sample.wav
 uv sync --extra voice
 ```
 
 The optional SpeechBrain adapter currently reports configuration readiness; final provider/model
-selection awaits ARM measurements and real microphones.
+selection awaits ARM measurements and real microphones. Encrypted profile export/import endpoints
+use a separately generated 32-byte key and are documented in `docs/VOICE.md`.
 
 ## Custom integration baseline
 

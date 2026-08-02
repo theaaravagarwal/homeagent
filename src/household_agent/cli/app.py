@@ -22,6 +22,7 @@ from household_agent.identity.service import ActorContext
 from household_agent.persistence.backup import BackupError
 from household_agent.persistence.database import ConfirmationRow, IntegrationRow
 from household_agent.simulation.scenarios import ScenarioRunner
+from household_agent.voice.interfaces import AudioSample
 
 app = typer.Typer(help="Local-first household assistant backend")
 demo_app = typer.Typer(help="Demo data commands")
@@ -400,6 +401,52 @@ def voice_doctor() -> None:
     typer.echo(
         json.dumps({"core_voice_interfaces": "ready", "speechbrain_optional": available}, indent=2)
     )
+
+
+@voice_app.command("inspect-wav")
+def voice_inspect_wav(
+    path: Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)],
+) -> None:
+    """Validate a prerecorded WAV locally without retaining or transcribing it."""
+    try:
+        sample = AudioSample.from_wav(path)
+    except ValueError as exc:
+        typer.echo(f"Invalid WAV: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(
+        json.dumps(
+            {
+                "sample_rate_hz": sample.sample_rate_hz,
+                "channels": sample.channels,
+                "duration_seconds": round(sample.duration_seconds, 3),
+                "decoded_bytes": len(sample.pcm_s16le),
+                "raw_audio_retained": False,
+            },
+            indent=2,
+        )
+    )
+
+
+@voice_app.command("identify-wav")
+def voice_identify_wav(
+    path: Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)],
+) -> None:
+    """Run configured local speaker matching against a prerecorded WAV."""
+
+    async def run() -> None:
+        container = await _container()
+        try:
+            sample = AudioSample.from_wav(path)
+            household_id = await container.identity.default_household_id()
+            result = await container.voice.identify(household_id, sample)
+            typer.echo(json.dumps(result.model_dump(mode="json"), indent=2))
+        except (HouseholdError, ValueError) as exc:
+            typer.echo(f"Voice identification failed: {exc}", err=True)
+            raise typer.Exit(1) from exc
+        finally:
+            await container.close()
+
+    asyncio.run(run())
 
 
 if __name__ == "__main__":

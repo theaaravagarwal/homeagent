@@ -13,6 +13,8 @@ typed tool invocation, local simulations, and Scenarios A–H. It contains no pr
 - Registry risk/privacy, redaction, confirmations, audit chain, tool timeouts/retries/idempotency.
 - Simulated home and personal integrations; deterministic and fake/Ollama orchestration.
 - Automatic encrypted speaker-profile baseline and satellite voice-ingress API.
+- Bounded standard-library PCM WAV decoding, typed wake/STT/speaker turns, offline pipeline fakes,
+  WAV CLI diagnostics, and separately keyed encrypted profile export/import/re-enrollment.
 - Declarative HTTP custom integrations and typed invocation through normal policy.
 - Home Assistant fixed-origin REST adapter, stateful offline protocol fake, reviewed mapping/catalog
   synchronization, filtered reconciliation, and reconnecting/resubscribing WebSocket events.
@@ -37,7 +39,8 @@ typed tool invocation, local simulations, and Scenarios A–H. It contains no pr
 - Real Home Assistant mappings must be operator-reviewed; physical-instance compatibility and
   entity/area edge cases remain unmeasured.
 - The deterministic voice encoder is not biometric quality; SpeechBrain reports readiness but has
-  no selected/downloaded production model.
+  no selected/downloaded production model. SQLite profile deletion is logical and historical
+  encrypted ciphertext may persist in retained database pages or backups.
 - Session-only memory expires locally but is not yet foreign-key bound to a session.
 - OAuth uses a fake exchange adapter; no Google/Microsoft vendor flow is enabled.
 - MCP imports metadata only; executable MCP has no strong sandbox and cannot run.
@@ -54,12 +57,12 @@ flows; public deployment; multi-home/high availability.
 ## Exact verification results (2026-08-02, current worktree)
 
 - Python: 3.12.13 on WSL2 x86_64.
-- `uv run ruff format --check .`: pass (118 files already formatted).
+- `uv run ruff format --check .`: pass (120 files already formatted).
 - `uv run ruff check .`: pass (`All checks passed!`).
-- `uv run mypy src`: pass (`Success: no issues found in 73 source files`).
-- `uv run pytest -q`: 163 passed in 13.82 seconds.
-- `uv run pytest --cov=src/household_agent --cov-report=term-missing`: 163 passed in
-  23.83 seconds; 87.26% overall branch-aware coverage; configured 85% gate passed. One upstream
+- `uv run mypy src`: pass (`Success: no issues found in 74 source files`).
+- `uv run pytest -q`: 167 passed in 14.53 seconds.
+- `uv run pytest --cov=src/household_agent --cov-report=term-missing`: 167 passed in
+  26.32 seconds; 87.08% overall branch-aware coverage; configured 85% gate passed. One upstream
   FastAPI/Starlette TestClient deprecation warning was emitted by the installed dependency set.
 - Critical coverage from the JSON report: policy engine 98%; privacy router 100%; confirmation
   service 100%; persistent policy service 100%; closed tool registry 100%; audit service 96%;

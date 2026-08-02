@@ -44,7 +44,8 @@ from the public internet.
 - Fake model and local Ollama gateway with structured output, bounded specialist tools, timeouts,
   and no cloud fallback.
 - Encrypted automatic speaker-profile baseline with unknown/ambiguous handling. The built-in
-  deterministic encoder is a test fixture, not biometric-quality recognition.
+  deterministic encoder is a test fixture, not biometric-quality recognition. Bounded WAV turns
+  and encrypted profile portability are described in [docs/VOICE.md](docs/VOICE.md).
 - Payload-bound, expiring, one-use confirmations and redacted hash-chained audit events.
 - Optional Home Assistant REST adapter, reviewed mapping/catalog synchronization, and reconnecting
   WebSocket state events. See [docs/HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md).

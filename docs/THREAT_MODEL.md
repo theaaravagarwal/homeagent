@@ -71,6 +71,9 @@ history; and the master encryption key.
 - Demo CLI user impersonation is enabled in demo mode and must not be treated as authentication.
 - Demo bearer tokens have no expiry and represent trusted-device assurance for API testing.
 - The deterministic speaker encoder is predictable and not biometric-quality.
+- Voice profile exports are ciphertext authenticated to identity/provider metadata and require a
+  separate caller-held 256-bit key. Logical deletion cannot erase copies in old WAL pages, backups,
+  or filesystem snapshots; retention/erasure automation remains active work.
 - The local master key is a mode-0600 file unless supplied through the environment.
 - Connector egress is enforced at the application manifest level, not by a network namespace.
 - Rate limiting is in-process and resets on restart.

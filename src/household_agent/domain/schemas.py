@@ -1,7 +1,7 @@
 """Pydantic domain and wire schemas."""
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -359,6 +359,29 @@ class SpeakerMatch(StrictModel):
     confidence: float = Field(default=0, ge=0, le=1)
     candidates: dict[UUID, float] = Field(default_factory=dict)
     provider: str
+
+
+class VoiceTurnResult(StrictModel):
+    """Hardware-neutral result; raw audio is deliberately absent."""
+
+    source_id: UUID
+    wake_word: WakeWordEvent | None = None
+    transcript: SpeechToTextResult | None = None
+    speaker: SpeakerMatch | None = None
+    raw_audio_retained: bool = False
+
+
+class VoiceProfileExportBundle(StrictModel):
+    """Portable only with a separately supplied 256-bit export key."""
+
+    format_version: Literal["voice-profile-export-v1"] = "voice-profile-export-v1"
+    household_id: UUID
+    user_id: UUID
+    provider: str = Field(min_length=1, max_length=60)
+    embedding_dimensions: int = Field(ge=1, le=4096)
+    threshold: float = Field(ge=0.5, le=1)
+    exported_at: datetime = Field(default_factory=utc_now)
+    encrypted_payload: str = Field(min_length=40, max_length=100_000)
 
 
 class HealthStatus(StrictModel):

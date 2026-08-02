@@ -79,6 +79,11 @@ Matter, HomeKit, Thread, and Bluetooth remain owned by future Home Assistant dep
 onboarding paths distinguish Matter multi-fabric sharing from destructive HomeKit migration and
 re-bridging.
 
+The voice boundary accepts bounded PCM/WAV data, keeps wake/STT/speaker results typed and separate,
+and emits no raw audio in a `VoiceTurnResult`. Speaker templates are encrypted with identity-bound
+associated data. Portable exports are separately AES-GCM sealed by a client-supplied 256-bit key;
+imports require exact metadata, compatible encoder dimensions, and renewed consent.
+
 ## Personal data and untrusted content
 
 Calendar, email, order, and memory rows carry an owner opaque ID. Policy rejects cross-user private
