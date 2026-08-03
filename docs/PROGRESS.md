@@ -49,7 +49,7 @@ typed tool invocation, local simulations, and Scenarios A–H. It contains no pr
 - Local reliability soak covering concurrent deterministic actions, idempotency, confirmation
   replay, rate limiting, restart persistence, migrations, and the audit chain.
 - Private GitHub repository and current CI evidence for quality, wheel, AMD64 build/startup health,
-  and ARM64 QEMU construction.
+  and ARM64 QEMU build/startup health.
 
 ## Partial baselines (honestly not production-complete)
 
@@ -67,7 +67,7 @@ typed tool invocation, local simulations, and Scenarios A–H. It contains no pr
   ceremony passes with a virtual user-verified authenticator. Physical platform-authenticator,
   attestation-policy, device-sync, and recovery behavior remain deferred.
 - Docker/systemd/Home Assistant app files are baselines, not published appliance images. ARM64 is
-  build-proven in CI, not runtime- or performance-proven on a Pi.
+  build- and startup-proven under QEMU in CI, not runtime- or performance-proven on a Pi.
 - Resource use was measured on WSL2 x86_64, not ARM hardware.
 
 ## Deferred production work
@@ -82,7 +82,8 @@ flows; public deployment; multi-home/high availability.
 - Python 3.12.13 on WSL2 x86_64; base A-H process peak RSS 96.93 MiB (not ARM evidence).
 - Private GitHub Actions run `30773665752` at commit `c0e4a81` completed successfully: quality,
   real-Chromium WebAuthn, pinned Home Assistant protocol verification, AMD64 image build plus real
-  `/health` startup smoke, and QEMU/Buildx ARM64 construction all passed.
+  `/health` startup smoke, and QEMU/Buildx ARM64 construction all passed. A subsequent final gate
+  also starts the ARM64 image under QEMU; this is boot evidence, not Pi performance evidence.
 - Local formatting/lint/type results: 142 files formatted; Ruff clean; strict mypy clean across 83
   source files.
 - Final local tests: 243 passed with one upstream warning in 53.10 seconds; the clean CI run passed

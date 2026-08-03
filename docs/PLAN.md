@@ -67,7 +67,8 @@ or microphone arrives. Current checklist:
 - [x] Verify restart persistence and ORM/migration drift.
 - [x] Implement authenticated encrypted online backup and restore-to-new-file, plus operator CLI
   and tamper/wrong-key/overwrite tests.
-- [x] Add local quality gates and a GitHub Actions definition including wheel and ARM64 image builds.
+- [x] Add local quality gates and a GitHub Actions definition including wheel and ARM64 image
+  build/startup verification under QEMU.
 - [x] Harden session/token issuance, expiry, revocation, trusted-device binding, API authorization,
   WebSocket credential transport, request sizing, and bounded rate-limit memory. Document the
   intentional single-process/quiet-WebSocket limitations.
@@ -82,7 +83,7 @@ or microphone arrives. Current checklist:
 - [x] Add master-key rotation, retention/erasure jobs, privacy-safe metrics, hardened appliance
   profiles, and repeatable ARM64 emulation gates.
 - [x] Re-run clean-install, complete validation, secret/log inspection, and documentation audit.
-- [x] Create a private GitHub remote and verify the quality plus ARM64-build workflow.
+- [x] Create a private GitHub remote and verify quality plus ARM64 build/startup workflows.
 - [x] Expand local-model qualification to a versioned 84-case/16-category adversarial corpus and
   run Qwen3 8B without executing proposed tools.
 - [x] Add persisted WebAuthn/passkey registration and exact-confirmation step-up with replay,

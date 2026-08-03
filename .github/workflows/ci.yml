@@ -114,8 +114,8 @@ jobs:
             smoke_test: true
           - architecture: arm64
             platform: linux/arm64
-            load: false
-            smoke_test: false
+            load: true
+            smoke_test: true
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
@@ -134,17 +134,18 @@ jobs:
         if: matrix.smoke_test
         run: |
           container_id="$(docker run --detach --rm \
+            --platform ${{ matrix.platform }} \
             --publish 127.0.0.1:18787:8787 \
             --env HOUSEHOLD_AGENT_MODEL_PROVIDER=fake \
             --env HOUSEHOLD_AGENT_TEST_MODE=true \
             --env HOUSEHOLD_AGENT_LOG_JSON=false \
-            household-agent:ci-amd64)"
+            household-agent:ci-${{ matrix.architecture }})"
           cleanup() {
             docker logs "$container_id" || true
             docker stop "$container_id" || true
           }
           trap cleanup EXIT
-          for attempt in $(seq 1 30); do
+          for attempt in $(seq 1 90); do
             if curl --fail --silent --show-error http://127.0.0.1:18787/health; then
               exit 0
             fi
