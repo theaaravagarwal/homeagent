@@ -54,7 +54,7 @@ If the Docker Compose plugin is not installed, the equivalent repository-root co
 
 ```bash
 docker run -d --name household-agent-home-assistant-lab \
-  --restart no --security-opt no-new-privileges --cap-drop ALL \
+  --restart no --security-opt no-new-privileges \
   -p 127.0.0.1:8123:8123 \
   -v "$PWD/deploy/home-assistant-lab/config:/config" -e TZ=UTC \
   ghcr.io/home-assistant/home-assistant:2026.7.4

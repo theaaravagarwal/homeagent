@@ -41,18 +41,23 @@ jobs:
       - name: Start pinned synthetic Home Assistant lab
         run: |
           cp -R deploy/home-assistant-lab/config /tmp/household-agent-ha-lab
-          container_id="$(docker run --detach --rm \
+          container_id="$(docker run --detach \
+            --name household-agent-home-assistant-ci \
             --publish 127.0.0.1:8123:8123 \
-            --security-opt no-new-privileges --cap-drop ALL \
+            --security-opt no-new-privileges \
             --volume /tmp/household-agent-ha-lab:/config \
             --env TZ=UTC \
             ghcr.io/home-assistant/home-assistant:2026.7.4)"
           cleanup() {
             docker logs "$container_id" || true
-            docker stop "$container_id" || true
+            docker rm --force "$container_id" || true
           }
           trap cleanup EXIT
           for attempt in $(seq 1 180); do
+            if [ "$(docker inspect --format '{{.State.Running}}' "$container_id")" != "true" ]; then
+              echo "Home Assistant container exited before readiness" >&2
+              exit 1
+            fi
             if curl --fail --silent http://127.0.0.1:8123/api/onboarding >/dev/null; then
               uv run python scripts/verify_home_assistant_lab.py --bootstrap
               exit 0
