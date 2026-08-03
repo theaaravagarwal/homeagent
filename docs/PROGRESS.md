@@ -53,9 +53,9 @@ typed tool invocation, local simulations, and Scenarios A–H. It contains no pr
 
 ## Partial baselines (honestly not production-complete)
 
-- Real Home Assistant mappings must be operator-reviewed; the synthetic lab is implemented but its
-  live run on this host still needs the local Docker daemon and disposable owner token. Physical
-  instance compatibility and entity/area edge cases remain unmeasured.
+- Real Home Assistant mappings must be operator-reviewed. The synthetic pinned-container lab passes
+  in CI with disposable in-memory onboarding, but physical-instance compatibility and entity/area
+  edge cases remain unmeasured.
 - The deterministic default is not biometric quality. The reviewed SpeechBrain model executes on
   x86-64 but thresholds, spoof resistance, microphones, and ARM suitability remain unmeasured.
   SQLite profile deletion is logical and historical encrypted ciphertext may persist.
@@ -80,12 +80,14 @@ flows; public deployment; multi-home/high availability.
 ## Exact verification results (2026-08-02)
 
 - Python 3.12.13 on WSL2 x86_64; base A-H process peak RSS 96.93 MiB (not ARM evidence).
-- Private GitHub Actions run `30772627677` at commit `d8bcdb0` completed successfully: quality,
-  AMD64 image build plus real `/health` startup smoke, and QEMU/Buildx ARM64 construction all passed.
+- Private GitHub Actions run `30773665752` at commit `c0e4a81` completed successfully: quality,
+  real-Chromium WebAuthn, pinned Home Assistant protocol verification, AMD64 image build plus real
+  `/health` startup smoke, and QEMU/Buildx ARM64 construction all passed.
 - Local formatting/lint/type results: 142 files formatted; Ruff clean; strict mypy clean across 83
   source files.
-- Final local tests: 241 passed with one upstream warning in 50.17 seconds; branch-aware total
-  coverage 89.66%, above the configured 85% gate. Policy is 98%, privacy routing 95%, confirmation
+- Final local tests: 243 passed with one upstream warning in 53.10 seconds; the clean CI run passed
+  the same 243 tests in 97.44 seconds. Branch-aware total coverage is 89.66%, above the configured
+  85% gate. Policy is 98%, privacy routing 95%, confirmation
   and closed registry paths are fully covered/skipped as complete, generic closed-schema validation
   is 99%, Google Calendar is 95%, passkey ceremony logic is 93%, custom-integration lifecycle is
   95%, and the Home Assistant REST/WebSocket adapters are 92%/94%.
@@ -104,6 +106,9 @@ flows; public deployment; multi-home/high availability.
 - Isolated Playwright Chromium 151 WebAuthn proof with a CDP virtual authenticator: diagnostic page
   rendered meaningful content with zero console errors; user-verified registration, exact-action
   assertion, lock execution, credential persistence, and audit-chain verification all passed.
+- Pinned Home Assistant 2026.7.4 container proof: ephemeral owner onboarding and authentication,
+  four reviewed entity mappings, allowlisted light/cover service calls, a state-change WebSocket
+  subscription, and a second fresh WebSocket reconnect all passed without logging credentials.
 - SpeechBrain ECAPA with the official 3.261-second example: 192-dimensional unit-normalized output;
   cached first inference 1.784-1.865 seconds, warm 0.108-0.132 seconds, roughly 793-805 MiB peak RSS.
 - Proposal-only 84-case warm runs, zero tools executed: Gemma4 12B 89.29%/12.01-second p95;
@@ -113,10 +118,10 @@ flows; public deployment; multi-home/high availability.
 - The configured app path detected `qwen3:8b` in Ollama and completed a harmless general request
   with `processed_by=ollama`, `status=no_action`, a direct useful answer, and no tool call. The model
   default is now Qwen3 8B with a 75-second cold-load timeout; deterministic commands do not wait.
-- Docker 29.1.3 client is installed locally, but daemon, Compose, and Buildx are unavailable. CI
-  supplies image evidence; the live synthetic Home Assistant lab awaits the daemon and local owner
-  token.
-- Secret/log inspection: zero high-confidence credential patterns in tracked files and zero
-  sensitive-pattern matches across 984 local audit rows. Local keys/database are ignored by Git.
+- Docker 29.1.3 client is installed locally, but daemon, Compose, and Buildx are unavailable. Private
+  CI supplies both image and live synthetic Home Assistant container evidence; local reproduction
+  remains available when the WSL daemon is started.
+- Secret/log inspection: zero high-confidence credential patterns across 160 tracked files and zero
+  sensitive-pattern matches across 1,000 local audit rows. Local keys/database are ignored by Git.
 - No frontend framework was introduced. Generated model reports and downloaded audio/model caches
   remained temporary and uncommitted.

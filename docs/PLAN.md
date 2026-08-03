@@ -95,7 +95,8 @@ or microphone arrives. Current checklist:
   confirmation replay, migrations, and audit-chain integrity.
 - [x] Complete an isolated real-Chromium passkey registration/step-up ceremony using a virtual
   user-verified authenticator; physical platform-authenticator testing remains hardware-dependent.
-- [ ] Complete live Home Assistant lab verification (local Docker daemon and owner token required).
+- [x] Complete live pinned Home Assistant container verification with disposable in-memory
+  onboarding credentials, mapped REST services, WebSocket subscription, and reconnect.
 - [x] Run the updated AMD64 container startup-health workflow after the final push.
 
 ## Dependencies
