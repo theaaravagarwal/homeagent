@@ -133,7 +133,8 @@ Raspberry Pi OS Lite bootstrap. From a fresh 64-bit Pi checkout:
 ```
 
 The script presents a short numbered wizard for home-network access, remote Ollama or later AI
-setup, installed Ollama model selection when reachable, and household/owner names. It shows a
+setup, bounded local-subnet Ollama discovery, installed model selection, and household/owner
+names. It asks only for a computer IP when manual Ollama setup is needed. It shows a
 summary before changing the system; flags remain available only for repeatable automation. The
 script then shows its preflight, installs Docker from Docker's signed Raspberry Pi OS apt
 repository when needed, builds the ARM64 backend, creates the unique household root once, and

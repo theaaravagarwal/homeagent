@@ -52,11 +52,14 @@ Primary references:
    ```
 
    With an interactive terminal, the script offers short numbered choices for same-LAN versus SSH
-   tunnel access, remote Ollama versus later AI setup, an installed Ollama model when reachable,
-   and household/owner names. The SSH client's private IP is suggested for Ollama but never assumed;
-   an unavailable model server does not block installation. A final summary is shown before system
-   changes. `./install.sh --non-interactive` retains safe defaults for automation, with `--lan` as
-   an explicit automation override.
+   tunnel access, remote Ollama versus later AI setup, a detected Ollama computer and installed
+   model, and household/owner names. Ollama discovery makes bounded concurrent requests only to
+   port 11434 on at most 256 private local-subnet addresses and accepts only a valid `/api/tags`
+   response; it does not enumerate unrelated services. The SSH client's private IP remains a
+   selectable fallback, while manual setup asks only for the computer IP and supplies Ollama's
+   standard port. An unavailable model server does not block installation. A final summary is shown
+   before system changes. `./install.sh --non-interactive` retains safe defaults for automation,
+   with `--lan` as an explicit automation override.
 
    The script self-elevates, prints a privacy-safe hardware preflight, and installs Docker Engine
    plus Compose from Docker's signed Debian or Raspberry Pi OS apt repository as selected from the

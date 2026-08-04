@@ -91,7 +91,7 @@ flows; public deployment; multi-home/high availability.
   also starts the ARM64 image under QEMU; this is boot evidence, not Pi performance evidence.
 - Current local formatting/lint/type results: 149 files unchanged after formatting; Ruff clean;
   strict mypy clean across 84 source files.
-- Current local tests: 256 passed with one upstream warning in 31.29 seconds. The last coverage run
+- Current local tests: 258 passed with one upstream warning in 31.59 seconds. The last coverage run
   passed 252 tests in 46.08 seconds with branch-aware total coverage of 89.56%, above the
   configured 85% gate. The last clean remote CI run predates this Pi pass and passed its then-current
   243 tests. Policy is 98%, privacy routing 95%, confirmation
@@ -116,6 +116,9 @@ flows; public deployment; multi-home/high availability.
 - Plain `./install.sh` now runs a dependency-free guided setup for app access, remote Ollama/model,
   and household naming, shows a summary, and persists the exact choices. Noninteractive flags and
   environment inputs remain available for reproducible provisioning.
+- The Ollama step now searches only the private local subnet's standard Ollama port with strict
+  host/response bounds, lists validated servers and installed models, retains the SSH computer as a
+  one-number fallback, and asks for only an IP address during manual setup.
 - Maximum bounded isolated soak (`--requests 200 --concurrency 20`): passed in 4.00 seconds,
   including restart, concurrency, exact idempotency, confirmation replay rejection, rate-limit
   bound, migration readiness, and a valid 1,225-event temporary audit chain.
