@@ -27,7 +27,7 @@ class DeviceInput(InputModel):
     device_slug: str | None = None
 
 
-class SetLightsInput(RoomInput):
+class SetLightsInput(RoomInput, DeviceInput):
     on: bool | None = None
     brightness: int | None = Field(default=None, ge=0, le=100)
 

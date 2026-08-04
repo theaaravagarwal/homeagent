@@ -40,11 +40,13 @@ class Settings(BaseSettings):
     model_max_output_tokens: int = Field(default=512, ge=32, le=8192)
     ollama_keep_alive: str = "10m"
     ollama_thinking: bool = False
-    home_gateway: Literal["simulated", "home_assistant"] = "simulated"
+    home_gateway: Literal["simulated", "home_assistant", "hue"] = "simulated"
     home_assistant_url: str | None = None
     home_assistant_token: str | None = None
     home_assistant_mapping_file: Path | None = None
     home_assistant_events_enabled: bool = False
+    hue_bridge_url: str | None = None
+    hue_application_key: str | None = None
     calendar_provider: Literal["simulated", "google"] = "simulated"
     google_calendar_client_id: str | None = None
     google_calendar_time_zone: str = "UTC"
@@ -93,6 +95,8 @@ class Settings(BaseSettings):
             raise ValueError(
                 "Home Assistant gateway requires both URL and token environment settings"
             )
+        if self.home_gateway == "hue" and (not self.hue_bridge_url or not self.hue_application_key):
+            raise ValueError("Hue gateway requires both bridge URL and application key")
         if self.calendar_provider == "google" and not self.google_calendar_client_id:
             raise ValueError("Google Calendar requires google_calendar_client_id")
         try:
@@ -136,6 +140,39 @@ class Settings(BaseSettings):
         if not value.startswith(("http://", "https://")):
             raise ValueError("Home Assistant URL must be HTTP(S)")
         return value.rstrip("/")
+
+    @field_validator("hue_bridge_url")
+    @classmethod
+    def validate_hue_bridge_url(cls, value: str | None) -> str | None:
+        if value is None or value == "":
+            return None
+        parsed = urlparse(value)
+        if (
+            parsed.scheme != "http"
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("Hue bridge URL must be a fixed local HTTP origin")
+        try:
+            address = ip_address(parsed.hostname)
+        except ValueError as error:
+            raise ValueError("Hue bridge URL must use a private numeric IP address") from error
+        if not address.is_private:
+            raise ValueError("Hue bridge URL must use a private numeric IP address")
+        return value.rstrip("/")
+
+    @field_validator("hue_application_key")
+    @classmethod
+    def validate_hue_application_key(cls, value: str | None) -> str | None:
+        if value is None or value == "":
+            return None
+        if not 8 <= len(value) <= 128 or not value.isalnum():
+            raise ValueError("Hue application key is invalid")
+        return value
 
     @field_validator("webauthn_allowed_origins")
     @classmethod
