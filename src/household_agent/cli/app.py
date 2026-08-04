@@ -19,6 +19,7 @@ from household_agent.container import Container
 from household_agent.domain.enums import ActionStatus, AuditEventType, UserRole
 from household_agent.domain.schemas import AgentRequest, ToolInvocation
 from household_agent.errors import ErrorCode, HouseholdError
+from household_agent.hardware.probe import detect_host
 from household_agent.identity.service import ActorContext
 from household_agent.persistence.backup import BackupError
 from household_agent.persistence.database import ConfirmationRow, IntegrationRow
@@ -31,12 +32,14 @@ devices_app = typer.Typer(help="Device commands")
 confirmations_app = typer.Typer(help="Confirmation commands")
 audit_app = typer.Typer(help="Audit commands")
 voice_app = typer.Typer(help="Voice readiness commands")
+hardware_app = typer.Typer(help="Hardware detection and installation readiness")
 database_app = typer.Typer(help="Encrypted local database backup and restore commands")
 app.add_typer(demo_app, name="demo")
 app.add_typer(devices_app, name="devices")
 app.add_typer(confirmations_app, name="confirmations")
 app.add_typer(audit_app, name="audit")
 app.add_typer(voice_app, name="voice")
+app.add_typer(hardware_app, name="hardware")
 app.add_typer(database_app, name="database")
 
 
@@ -52,6 +55,18 @@ async def _demo_actor(container: Container, user: str) -> ActorContext:
     return await container.identity.demo_actor(user)
 
 
+@hardware_app.command("detect")
+def hardware_detect(
+    require_supported_pi: Annotated[bool, typer.Option("--require-supported-pi")] = False,
+) -> None:
+    """Print privacy-safe host facts and the selected appliance profile."""
+
+    report = detect_host()
+    typer.echo(json.dumps(report.to_dict(), indent=2))
+    if require_supported_pi and not report.installer_supported:
+        raise typer.Exit(2)
+
+
 @app.command()
 def serve() -> None:
     """Run the localhost API."""
@@ -65,13 +80,32 @@ def serve() -> None:
 
 
 @app.command()
-def setup(root_name: Annotated[str, typer.Option()] = "Household Root") -> None:
+def setup(
+    root_name: Annotated[str, typer.Option()] = "Household Root",
+    household_name: Annotated[str, typer.Option()] = "My Household",
+    root_slug: Annotated[str, typer.Option()] = "owner",
+    if_needed: Annotated[
+        bool,
+        typer.Option(
+            "--if-needed", help="Succeed without rotating credentials when already set up."
+        ),
+    ] = False,
+) -> None:
     """Initialize a minimal household and unique root account."""
 
     async def run() -> None:
         container = await _container()
         try:
-            _, _, token = await container.setup.create("My Household", root_name)
+            if await container.setup.is_initialized():
+                if if_needed:
+                    typer.echo("Household root already exists; credentials were not changed.")
+                    return
+                raise HouseholdError(
+                    ErrorCode.CONFLICT,
+                    "a household is already configured in this local database",
+                    status_code=409,
+                )
+            _, _, token = await container.setup.create(household_name, root_name, root_slug)
             typer.echo(f"Created root account for {root_name}.")
             typer.echo(f"Root bearer token (shown once): {token}")
         finally:

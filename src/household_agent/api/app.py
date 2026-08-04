@@ -327,6 +327,12 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
             "token_notice": "This root token is shown once; store it outside conversations.",
         }
 
+    @app.get("/api/v1/setup/status", tags=["household"])
+    async def initial_setup_status() -> dict[str, bool]:
+        """Expose only whether bootstrap is complete so installers/UIs can safely resume."""
+
+        return {"initialized": await services.setup.is_initialized()}
+
     @app.get("/api/v1/households", tags=["household"])
     async def households(actor: Actor) -> list[dict[str, Any]]:
         async with services.database.session() as session:

@@ -10,7 +10,8 @@ authorize, confirm, and execute it. The backend starts and controls the simulate
 Home Assistant, Ollama, cloud credentials, a microphone, or physical devices.
 
 This is a development backend, not a production-secure appliance. No production frontend is
-included.
+included yet; the intended first UI slice is documented in
+[docs/FRONTEND_HANDOFF.md](docs/FRONTEND_HANDOFF.md).
 
 ## Quick start
 
@@ -124,6 +125,21 @@ at 107.45 MiB RSS; this is not an ARM measurement and must be repeated on the ch
 deployment keeps the Pi as the control plane and permits heavier inference on an explicitly
 approved LAN machine.
 
+The repository includes a privacy-safe, standard-library hardware detector and a one-command
+Raspberry Pi OS Lite bootstrap. From a fresh 64-bit Pi checkout:
+
+```bash
+./install.sh
+```
+
+The script shows its preflight, installs Docker from Docker's signed Raspberry Pi OS apt
+repository when needed, builds the ARM64 backend, creates the unique household root once, and
+starts a systemd-managed service. It is loopback-only unless `--lan` is explicitly selected and
+preserves its named data volume during service removal. A 64-bit Pi 3 with 1 GB RAM and 8 GB free
+is accepted only as an experimental control plane: run Ollama and heavy voice inference on a LAN
+computer. See the [Pi installation flow](docs/RASPBERRY_PI_INSTALL.md) and tiered, sourced
+[parts list](docs/PARTS_LIST.md).
+
 ## Commands
 
 ```bash
@@ -135,6 +151,7 @@ uv run household-agent confirmations list
 uv run household-agent confirmations approve <confirmation-id> --user root
 uv run household-agent audit list
 uv run household-agent doctor
+uv run household-agent hardware detect
 uv run household-agent soak --requests 20 --concurrency 4
 uv run household-agent voice doctor
 uv run household-agent database backup ./household-agent.backup

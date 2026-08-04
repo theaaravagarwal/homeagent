@@ -75,6 +75,8 @@ def test_cli_demo_chat_devices_confirmations_audit_and_doctor(cli_environment: P
     assert audit.exit_code == 0 and "action_executed" in audit.output
     doctor = runner.invoke(app, ["doctor"])
     assert doctor.exit_code == 0 and '"database": "ready"' in doctor.output
+    hardware = runner.invoke(app, ["hardware", "detect"])
+    assert hardware.exit_code == 0 and '"schema_version": 1' in hardware.output
     voice = runner.invoke(app, ["voice", "doctor"])
     assert voice.exit_code == 0 and "core_voice_interfaces" in voice.output
     wav_path = cli_environment.parent / "sample.wav"
@@ -97,6 +99,9 @@ def test_cli_setup_and_error_paths(cli_environment: Path) -> None:
     assert "Root bearer token (shown once)" in setup.output
     duplicate = runner.invoke(app, ["setup", "--root-name", "Other"])
     assert duplicate.exit_code == 1
+    idempotent = runner.invoke(app, ["setup", "--root-name", "Other", "--if-needed"])
+    assert idempotent.exit_code == 0
+    assert "credentials were not changed" in idempotent.output
     unknown_device = runner.invoke(app, ["devices", "state", "missing"])
     assert unknown_device.exit_code != 0
 

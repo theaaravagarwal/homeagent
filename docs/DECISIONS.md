@@ -77,6 +77,19 @@ architecture; they are not claims that deferred physical/provider integrations h
 25. **Model qualification is category-gated.** Qwen3 8B's 84-case run retained perfect injection
     and high-risk no-action behavior but missed several specialist reads, so it remains an
     unqualified fallback despite strong safety categories. Deterministic handlers stay primary.
+26. **The first Pi proof uses Raspberry Pi OS plus a reviewed container installer.** This exercises
+    ARM, storage, thermals, USB, systemd, and networking before freezing a consumer image. The
+    preflight is dependency-free and identifier-safe; installation is loopback-only unless LAN
+    exposure is explicitly selected. Home Assistant OS packaging remains a second deployment path.
+27. **Pi 5/8 GB is the recommended control plane, not the default model server.** Official Pi power,
+    cooling, and storage components reduce avoidable hardware variables. Speech-to-Phrase/Piper can
+    be Pi-local, while open-ended STT, speaker encoders, and Qwen remain LAN candidates until ARM
+    measurements justify local use.
+28. **A 64-bit Pi 3/1 GB is an experimental control-plane floor.** The observed first physical
+    board has about 905 MiB usable RAM and 11 GB free microSD space. The base backend's measured
+    WSL process RSS suggests the deterministic API can fit, but Docker build time, thermal behavior,
+    microSD durability, and ARM runtime memory remain unverified. The installer accepts this board
+    while keeping Ollama and heavy voice ML off-device and retaining Pi 5/8 GB as the recommendation.
 
 Primary references:
 
@@ -103,3 +116,12 @@ Primary references:
 - [Google Calendar authorization scopes](https://developers.google.com/workspace/calendar/api/auth)
 - [SpeechBrain ECAPA VoxCeleb model card](https://huggingface.co/speechbrain/spkrec-ecapa-voxceleb)
 - [Docker multi-platform builds](https://docs.docker.com/build/building/multi-platform/)
+- [Raspberry Pi headless setup](https://www.raspberrypi.com/documentation/configuration/raspberry-pi.html#set-up-a-headless-raspberry-pi)
+- [Raspberry Pi 5](https://www.raspberrypi.com/products/raspberry-pi-5/)
+- [Raspberry Pi 27 W USB-C power supply](https://www.raspberrypi.com/products/27w-power-supply/)
+- [Raspberry Pi M.2 HAT+](https://www.raspberrypi.com/documentation/accessories/m2-hat-plus.html)
+- [Raspberry Pi SSD Kit](https://www.raspberrypi.com/products/ssd-kit/)
+- [Docker Engine on Raspberry Pi OS](https://docs.docker.com/engine/install/raspberry-pi-os/)
+- [Home Assistant local voice pipeline](https://www.home-assistant.io/voice_control/voice_remote_local_assistant/)
+- [Home Assistant Voice Preview Edition](https://www.home-assistant.io/voice-pe/)
+- [Seeed ReSpeaker USB microphone documentation](https://wiki.seeedstudio.com/ReSpeaker-USB-Mic-Array/)
