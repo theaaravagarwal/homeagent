@@ -33,6 +33,7 @@ from household_agent.integrations.home_assistant.websocket import (
     StateEventHandler,
     websockets_connector,
 )
+from household_agent.integrations.hue.gateway import HueBridgeGateway
 from household_agent.integrations.oauth.service import OAuthProviderManifest, OAuthService
 from household_agent.integrations.personal import PersonalIntegrationService
 from household_agent.logging import configure_logging
@@ -118,7 +119,7 @@ class Container:
         )
         self.home: HomeAutomationGateway
         self.home_mappings: list[HomeAssistantEntityMapping] = []
-        self.home_catalog: HomeAssistantCatalogSynchronizer | None = None
+        self.home_catalog: HomeAssistantCatalogSynchronizer | HueBridgeGateway | None = None
         self.home_events: HomeAssistantEventSubscriber | None = None
         self._home_event_stop = asyncio.Event()
         self._home_event_task: asyncio.Task[None] | None = None
@@ -143,6 +144,17 @@ class Container:
                     settings.home_assistant_token,
                     connector=websockets_connector,
                 )
+        elif settings.home_gateway == "hue":
+            assert settings.hue_bridge_url is not None
+            assert settings.hue_application_key is not None
+            hue = HueBridgeGateway(
+                self.database,
+                self.events,
+                settings.hue_bridge_url,
+                settings.hue_application_key,
+            )
+            self.home = hue
+            self.home_catalog = hue
         else:
             self.home = SimulatedHomeGateway(self.database, self.events)
         speaker_encoder = (
@@ -222,7 +234,7 @@ class Container:
                 await self.audit.append(
                     sync.household_id,
                     AuditEventType.CONFIG_CHANGED,
-                    detail={"home_assistant_catalog": sync.model_dump(mode="json")},
+                    detail={"home_catalog": sync.model_dump(mode="json")},
                 )
             if self.home_events is not None and sync.household_id is not None:
                 self._home_event_stop.clear()

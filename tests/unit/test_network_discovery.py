@@ -1,0 +1,38 @@
+from scripts.discover_home_network import discover
+from scripts.link_hue import validate_bridge_url
+
+
+def test_network_discovery_classifies_only_known_local_advertisements() -> None:
+    records = "\n".join(
+        [
+            "=;wlan0;IPv4;Philips hue - 001788FFFE2D1FF6;_hap._tcp;local;"
+            'hue.local;10.0.0.2;8080;"md=BSB002"',
+            "=;wlan0;IPv4;Lutron Smart Bridge 2;_hap._tcp;local;"
+            'lutron.local;10.0.0.3;4548;"md=L-BDG2-WH"',
+            "=;wlan0;IPv4;Matter device;_matter._tcp;local;"
+            'matter.local;10.0.0.61;5540;"VP=4933+40961"',
+            "=;wlan0;IPv4;Unknown;_ssh._tcp;local;unknown.local;10.0.0.77;22;",
+        ]
+    )
+
+    found = discover(records)
+
+    assert [(item.protocol, item.onboarding) for item in found] == [
+        ("Lutron/HomeKit bridge", "home_assistant_recommended"),
+        ("Matter accessory", "matter_commissioning_required"),
+        ("Philips Hue local bridge", "direct_hue"),
+    ]
+
+
+def test_network_discovery_deduplicates_advertisements() -> None:
+    record = "=;wlan0;IPv4;Unknown lamp;_hap._tcp;local;lamp.local;10.0.0.8;80;"
+    found = discover(f"{record}\n{record}")
+    assert len(found) == 1
+    assert found[0].onboarding == "homekit_review_required"
+
+
+def test_manual_hue_bridge_requires_a_private_numeric_origin() -> None:
+    assert validate_bridge_url("http://10.0.0.2:8080") == "http://10.0.0.2:8080"
+    assert validate_bridge_url("http://hue.local") is None
+    assert validate_bridge_url("https://10.0.0.2") is None
+    assert validate_bridge_url("http://8.8.8.8") is None

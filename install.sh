@@ -7,6 +7,7 @@ readonly PI_INSTALLER="${REPO_DIR}/scripts/install_pi.sh"
 readonly WIZARD="${REPO_DIR}/scripts/installer_wizard.py"
 readonly COMPOSE_FILE="${REPO_DIR}/deploy/raspberry-pi/compose.yaml"
 readonly ENV_FILE="/etc/household-agent/appliance.env"
+readonly HUE_LINKER="${REPO_DIR}/scripts/link_hue.py"
 
 original_args=("$@")
 lan_enabled="false"
@@ -19,13 +20,70 @@ household_name="${HOMEAGENT_HOUSEHOLD_NAME:-My Household}"
 root_name="${HOMEAGENT_ROOT_NAME:-Owner}"
 root_slug="${HOMEAGENT_ROOT_SLUG:-owner}"
 
+run_hue_onboarding() {
+  shift
+  local bridge=""
+  while (($#)); do
+    case "$1" in
+      --bridge)
+        if [[ -z "${2:-}" || -n "${bridge}" ]]; then
+          printf 'connect-hue accepts one --bridge http://PRIVATE-IP[:PORT] value.\n' >&2
+          exit 2
+        fi
+        bridge="$2"
+        shift 2
+        ;;
+      *)
+        printf 'Unknown connect-hue option: %s\n' "$1" >&2
+        exit 2
+        ;;
+    esac
+  done
+  if [[ "${EUID}" -ne 0 ]]; then
+    if [[ -n "${bridge}" ]]; then
+      exec sudo -- "${REPO_DIR}/install.sh" connect-hue --bridge "${bridge}"
+    fi
+    exec sudo -- "${REPO_DIR}/install.sh" connect-hue
+  fi
+  if [[ ! -f "${HUE_LINKER}" || ! -f "${ENV_FILE}" ]]; then
+    printf 'Install Household Agent first with ./install.sh.\n' >&2
+    exit 1
+  fi
+  if [[ -z "${bridge}" && ! -x "$(command -v avahi-browse || true)" ]]; then
+    printf 'Installing the small local-network discovery helper...\n'
+    apt-get update
+    apt-get install -y avahi-utils
+  fi
+  local linker_args=(--env-file "${ENV_FILE}")
+  if [[ -n "${bridge}" ]]; then
+    linker_args+=(--bridge "${bridge}")
+  fi
+  python3 "${HUE_LINKER}" "${linker_args[@]}"
+  systemctl restart household-agent-compose.service
+  printf 'Hue connector is active. Open http://raspi.local:8787/docs and use the agent API.\n'
+}
+
+if [[ "${1:-}" == "connect-hue" ]]; then
+  run_hue_onboarding "$@"
+  exit 0
+fi
+if [[ "${1:-}" == "discover-devices" ]]; then
+  if [[ "${#original_args[@]}" -ne 1 ]]; then
+    printf 'discover-devices does not accept additional options.\n' >&2
+    exit 2
+  fi
+  exec python3 "${REPO_DIR}/scripts/discover_home_network.py"
+fi
+
 usage() {
   printf '%s\n' \
-    'Usage: ./install.sh [--lan] [--non-interactive]' \
+    'Usage: ./install.sh [--lan] [--non-interactive] | ./install.sh discover-devices | ./install.sh connect-hue' \
     '' \
     'With no options, guides you through a short interactive setup.' \
     '  --lan              Preselect trusted home-network access.' \
     '  --non-interactive  Use safe defaults/environment values without questions.' \
+    '  connect-hue        Find a local Philips Hue Bridge and pair after its button is pressed.' \
+    '  discover-devices   Safely list local HomeKit, Matter, Hue, and Lutron advertisements.' \
     '  --help             Show this help.'
 }
 
