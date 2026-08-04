@@ -7,6 +7,7 @@ readonly PI_INSTALLER="${REPO_DIR}/scripts/install_pi.sh"
 readonly WIZARD="${REPO_DIR}/scripts/installer_wizard.py"
 readonly COMPOSE_FILE="${REPO_DIR}/deploy/raspberry-pi/compose.yaml"
 readonly ENV_FILE="/etc/household-agent/appliance.env"
+readonly HUE_LINKER="${REPO_DIR}/scripts/link_hue.py"
 
 original_args=("$@")
 lan_enabled="false"
@@ -21,16 +22,42 @@ root_slug="${HOMEAGENT_ROOT_SLUG:-owner}"
 
 usage() {
   printf '%s\n' \
-    'Usage: ./install.sh [--lan] [--non-interactive]' \
+    'Usage: ./install.sh [--lan] [--non-interactive] | ./install.sh discover-devices | ./install.sh connect-hue' \
     '' \
     'With no options, guides you through a short interactive setup.' \
     '  --lan              Preselect trusted home-network access.' \
     '  --non-interactive  Use safe defaults/environment values without questions.' \
+    '  connect-hue        Find a local Philips Hue Bridge and pair after its button is pressed.' \
+    '  discover-devices   Safely list local HomeKit, Matter, Hue, and Lutron advertisements.' \
     '  --help             Show this help.'
 }
 
 while (($#)); do
   case "$1" in
+    discover-devices)
+      if [[ "${#original_args[@]}" -ne 1 ]]; then
+        printf 'discover-devices does not accept additional options.\n' >&2
+        exit 2
+      fi
+      exec python3 "${REPO_DIR}/scripts/discover_home_network.py"
+      ;;
+    connect-hue)
+      if [[ "${#original_args[@]}" -ne 1 ]]; then
+        printf 'connect-hue does not accept additional options.\n' >&2
+        exit 2
+      fi
+      if [[ "${EUID}" -ne 0 ]]; then
+        exec sudo -- "${REPO_DIR}/install.sh" connect-hue
+      fi
+      if [[ ! -f "${HUE_LINKER}" || ! -f "${ENV_FILE}" ]]; then
+        printf 'Install Household Agent first with ./install.sh.\n' >&2
+        exit 1
+      fi
+      python3 "${HUE_LINKER}" --env-file "${ENV_FILE}"
+      systemctl restart household-agent-compose.service
+      printf 'Hue connector is active. Open http://raspi.local:8787/docs and use the agent API.\n'
+      exit 0
+      ;;
     --lan) lan_enabled="true" ;;
     --non-interactive) non_interactive="true" ;;
     --help|-h) usage; exit 0 ;;

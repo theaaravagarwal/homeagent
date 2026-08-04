@@ -101,6 +101,22 @@ def test_settings_bind_and_urls() -> None:
         _env_file=None,
     )
     assert configured.home_gateway == "home_assistant"
+    with pytest.raises(ValidationError):
+        Settings(home_gateway="hue", _env_file=None)
+    hue = Settings(
+        home_gateway="hue",
+        hue_bridge_url="http://10.0.0.2",
+        hue_application_key="A" * 16,
+        _env_file=None,
+    )
+    assert hue.home_gateway == "hue"
+    with pytest.raises(ValidationError):
+        Settings(
+            home_gateway="hue",
+            hue_bridge_url="https://hue.example.invalid",
+            hue_application_key="not valid",
+            _env_file=None,
+        )
     speechbrain = Settings(voice_speaker_provider="speechbrain", _env_file=None)
     assert speechbrain.voice_speechbrain_model == "speechbrain/spkrec-ecapa-voxceleb"
     with pytest.raises(ValidationError):

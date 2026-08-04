@@ -134,11 +134,16 @@ class SimulatedHomeGateway:
         async with self.database.session() as session:
             rows: list[DeviceRow]
             if operation == "set_lights":
-                room = await self._find_room(session, household_id, arguments)
-                result = await session.execute(
-                    select(DeviceRow).where(DeviceRow.room_id == room.id, DeviceRow.kind == "light")
-                )
-                rows = list(result.scalars().all())
+                if arguments.get("device_id") or arguments.get("device_slug"):
+                    rows = [await self._find_device(session, household_id, arguments)]
+                else:
+                    room = await self._find_room(session, household_id, arguments)
+                    result = await session.execute(
+                        select(DeviceRow).where(
+                            DeviceRow.room_id == room.id, DeviceRow.kind == "light"
+                        )
+                    )
+                    rows = list(result.scalars().all())
             else:
                 rows = [await self._find_device(session, household_id, arguments)]
             if not rows:
