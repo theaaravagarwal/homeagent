@@ -12,6 +12,10 @@ readonly UNIT_FILE="/etc/systemd/system/household-agent-compose.service"
 operation="check"
 bind_address="127.0.0.1"
 allow_unsupported="false"
+model_provider="${HOMEAGENT_INSTALL_MODEL_PROVIDER:-fake}"
+model_name="${HOMEAGENT_INSTALL_MODEL_NAME:-qwen3:8b}"
+ollama_url="${HOMEAGENT_INSTALL_OLLAMA_URL:-http://127.0.0.1:11434}"
+allow_lan_models="${HOMEAGENT_INSTALL_ALLOW_LAN_MODELS:-false}"
 
 usage() {
   printf '%s\n' \
@@ -74,6 +78,22 @@ if [[ ! "${REPO_DIR}" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
   printf 'The initial systemd installer requires a simple absolute checkout path.\n' >&2
   exit 1
 fi
+if [[ "${model_provider}" != "fake" && "${model_provider}" != "ollama" ]]; then
+  printf 'The selected model provider is invalid.\n' >&2
+  exit 2
+fi
+if [[ ! "${model_name}" =~ ^[A-Za-z0-9_.:/-]{1,120}$ ]]; then
+  printf 'The selected model name is invalid.\n' >&2
+  exit 2
+fi
+if [[ ! "${ollama_url}" =~ ^http://[A-Za-z0-9.:-]+(:[0-9]{1,5})?$ ]]; then
+  printf 'The selected Ollama address is invalid.\n' >&2
+  exit 2
+fi
+if [[ "${allow_lan_models}" != "true" && "${allow_lan_models}" != "false" ]]; then
+  printf 'The LAN-model setting is invalid.\n' >&2
+  exit 2
+fi
 
 if [[ "${allow_unsupported}" == "true" ]]; then
   run_probe
@@ -119,9 +139,10 @@ umask 077
 printf '%s\n' \
   "HOUSEHOLD_AGENT_BIND_ADDRESS=${bind_address}" \
   'HOUSEHOLD_AGENT_PORT=8787' \
-  'HOUSEHOLD_AGENT_MODEL_PROVIDER=fake' \
-  'HOUSEHOLD_AGENT_MODEL_NAME=qwen3:8b' \
-  'HOUSEHOLD_AGENT_ALLOW_LAN_MODELS=false' \
+  "HOUSEHOLD_AGENT_MODEL_PROVIDER=${model_provider}" \
+  "HOUSEHOLD_AGENT_MODEL_NAME=${model_name}" \
+  "HOUSEHOLD_AGENT_OLLAMA_URL=${ollama_url}" \
+  "HOUSEHOLD_AGENT_ALLOW_LAN_MODELS=${allow_lan_models}" \
   'HOUSEHOLD_AGENT_HOME_GATEWAY=simulated' \
   'HOUSEHOLD_AGENT_DEMO_MODE=false' >"${ENV_FILE}"
 chmod 0600 -- "${ENV_FILE}"

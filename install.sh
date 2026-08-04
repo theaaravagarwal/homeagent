@@ -4,25 +4,35 @@ set -euo pipefail
 
 readonly REPO_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly PI_INSTALLER="${REPO_DIR}/scripts/install_pi.sh"
+readonly WIZARD="${REPO_DIR}/scripts/installer_wizard.py"
 readonly COMPOSE_FILE="${REPO_DIR}/deploy/raspberry-pi/compose.yaml"
 readonly ENV_FILE="/etc/household-agent/appliance.env"
 
 original_args=("$@")
 lan_enabled="false"
+non_interactive="false"
+model_provider="${HOMEAGENT_MODEL_PROVIDER:-fake}"
+model_name="${HOMEAGENT_MODEL_NAME:-qwen3:8b}"
+ollama_url="${HOMEAGENT_OLLAMA_URL:-http://127.0.0.1:11434}"
+allow_lan_models="${HOMEAGENT_ALLOW_LAN_MODELS:-false}"
+household_name="${HOMEAGENT_HOUSEHOLD_NAME:-My Household}"
+root_name="${HOMEAGENT_ROOT_NAME:-Owner}"
+root_slug="${HOMEAGENT_ROOT_SLUG:-owner}"
 
 usage() {
   printf '%s\n' \
-    'Usage: ./install.sh [--lan]' \
+    'Usage: ./install.sh [--lan] [--non-interactive]' \
     '' \
-    'Installs Docker when needed, starts Household Agent, and creates the root once.' \
-    'The default is accessible only through an SSH tunnel.' \
-    '  --lan   After root creation, expose port 8787 to the trusted LAN.' \
-    '  --help  Show this help.'
+    'With no options, guides you through a short interactive setup.' \
+    '  --lan              Preselect trusted home-network access.' \
+    '  --non-interactive  Use safe defaults/environment values without questions.' \
+    '  --help             Show this help.'
 }
 
 while (($#)); do
   case "$1" in
     --lan) lan_enabled="true" ;;
+    --non-interactive) non_interactive="true" ;;
     --help|-h) usage; exit 0 ;;
     *) printf 'Unknown option: %s\n' "$1" >&2; usage >&2; exit 2 ;;
   esac
@@ -34,11 +44,11 @@ if [[ "${EUID}" -ne 0 ]]; then
     printf 'sudo is required; install it or run this script as root.\n' >&2
     exit 1
   fi
-  exec sudo --preserve-env=HOMEAGENT_HOUSEHOLD_NAME,HOMEAGENT_ROOT_NAME,HOMEAGENT_ROOT_SLUG \
+  exec sudo --preserve-env=HOMEAGENT_HOUSEHOLD_NAME,HOMEAGENT_ROOT_NAME,HOMEAGENT_ROOT_SLUG,HOMEAGENT_MODEL_PROVIDER,HOMEAGENT_MODEL_NAME,HOMEAGENT_OLLAMA_URL,HOMEAGENT_ALLOW_LAN_MODELS,SSH_CONNECTION \
     -- "${REPO_DIR}/install.sh" "${original_args[@]}"
 fi
 
-if [[ ! -x "${PI_INSTALLER}" || ! -f "${REPO_DIR}/pyproject.toml" ]]; then
+if [[ ! -x "${PI_INSTALLER}" || ! -f "${WIZARD}" || ! -f "${REPO_DIR}/pyproject.toml" ]]; then
   printf 'Run ./install.sh from a complete Household Agent Git checkout.\n' >&2
   exit 1
 fi
@@ -46,7 +56,7 @@ fi
 printf '%s\n' \
   'Household Agent Raspberry Pi bootstrap' \
   '  expected hostname: raspi' \
-  '  default exposure: SSH tunnel only' \
+  '  setup: guided when run without --non-interactive' \
   '  persistent data: named Docker volume'
 
 current_hostname="$(hostname -s 2>/dev/null || true)"
@@ -60,6 +70,39 @@ if ! PYTHONPATH="${REPO_DIR}/src" python3 -m household_agent.hardware.probe \
   --require-supported-pi >/dev/null; then
   printf 'This host did not pass the supported Raspberry Pi preflight.\n' >&2
   exit 2
+fi
+
+if [[ "${non_interactive}" != "true" && -t 0 && -t 1 ]]; then
+  wizard_output="$(mktemp)"
+  trap 'rm -f -- "${wizard_output}"' EXIT
+  suggested_ollama_url=""
+  if [[ "${SSH_CONNECTION:-}" =~ ^([0-9.]+)[[:space:]] ]]; then
+    suggested_ollama_url="http://${BASH_REMATCH[1]}:11434"
+  fi
+  wizard_arguments=(--output "${wizard_output}")
+  if [[ -n "${suggested_ollama_url}" ]]; then
+    wizard_arguments+=(--suggested-ollama-url "${suggested_ollama_url}")
+  fi
+  if [[ "${lan_enabled}" == "true" ]]; then
+    wizard_arguments+=(--lan)
+  fi
+  python3 "${WIZARD}" "${wizard_arguments[@]}"
+  mapfile -t wizard_values < <(python3 -c \
+    'import json,sys; d=json.load(open(sys.argv[1], encoding="utf-8")); print(*[str(d[k]).lower() if isinstance(d[k], bool) else d[k] for k in ("lan_enabled","model_provider","model_name","ollama_url","allow_lan_models","household_name","root_name")], sep="\n")' \
+    "${wizard_output}")
+  if [[ "${#wizard_values[@]}" -ne 7 ]]; then
+    printf 'The setup wizard returned invalid choices.\n' >&2
+    exit 1
+  fi
+  lan_enabled="${wizard_values[0]}"
+  model_provider="${wizard_values[1]}"
+  model_name="${wizard_values[2]}"
+  ollama_url="${wizard_values[3]}"
+  allow_lan_models="${wizard_values[4]}"
+  household_name="${wizard_values[5]}"
+  root_name="${wizard_values[6]}"
+elif [[ "${non_interactive}" != "true" ]]; then
+  printf 'No interactive terminal detected; using safe defaults.\n'
 fi
 
 install_docker() {
@@ -118,11 +161,11 @@ if ! docker info >/dev/null 2>&1; then
 fi
 
 # Always bootstrap on loopback first so nobody on the LAN can race the unique-root ceremony.
-"${PI_INSTALLER}" --install
-
-household_name="${HOMEAGENT_HOUSEHOLD_NAME:-My Household}"
-root_name="${HOMEAGENT_ROOT_NAME:-Household Root}"
-root_slug="${HOMEAGENT_ROOT_SLUG:-owner}"
+HOMEAGENT_INSTALL_MODEL_PROVIDER="${model_provider}" \
+HOMEAGENT_INSTALL_MODEL_NAME="${model_name}" \
+HOMEAGENT_INSTALL_OLLAMA_URL="${ollama_url}" \
+HOMEAGENT_INSTALL_ALLOW_LAN_MODELS="${allow_lan_models}" \
+  "${PI_INSTALLER}" --install
 
 docker compose --project-directory "${REPO_DIR}" \
   --env-file "${ENV_FILE}" \
@@ -134,7 +177,11 @@ docker compose --project-directory "${REPO_DIR}" \
   --root-slug "${root_slug}"
 
 if [[ "${lan_enabled}" == "true" ]]; then
-  "${PI_INSTALLER}" --install --lan
+  HOMEAGENT_INSTALL_MODEL_PROVIDER="${model_provider}" \
+  HOMEAGENT_INSTALL_MODEL_NAME="${model_name}" \
+  HOMEAGENT_INSTALL_OLLAMA_URL="${ollama_url}" \
+  HOMEAGENT_INSTALL_ALLOW_LAN_MODELS="${allow_lan_models}" \
+    "${PI_INSTALLER}" --install --lan
 fi
 
 pi_user="${SUDO_USER:-<pi-user>}"
