@@ -109,6 +109,10 @@ flows; public deployment; multi-home/high availability.
   GB, Pi 4/4 GB, Pi 3/1 GB ARM64, and old/32-bit profiles pass unit tests. The first observed board
   reports a Pi 3-class ARM64 host with 905 MiB usable RAM and 11 GB free microSD space; physical
   installation and runtime measurement remain unrun.
+- The first physical preflight identified Debian 13/Trixie ARM64 (`ID=debian`) on a Pi 3. The
+  initial bootstrap stopped before mutation because it accepted only `ID=raspbian`; the corrected
+  bootstrap now selects Docker's officially supported Debian repository for that OS and has a
+  regression test for both Debian and Raspbian metadata paths.
 - Maximum bounded isolated soak (`--requests 200 --concurrency 20`): passed in 4.00 seconds,
   including restart, concurrency, exact idempotency, confirmation replay rejection, rate-limit
   bound, migration readiness, and a valid 1,225-event temporary audit chain.
