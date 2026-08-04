@@ -29,7 +29,10 @@ def test_one_command_bootstrap_is_reviewable_and_root_setup_is_race_safe() -> No
     assert '"${PI_INSTALLER}" --install' in content
     assert content.index('"${PI_INSTALLER}" --install') < content.index("--if-needed")
     assert content.index("--if-needed") < content.index('"${PI_INSTALLER}" --install --lan')
-    assert "download.docker.com/linux/raspbian" in content
+    assert 'debian) docker_distribution="debian"' in content
+    assert 'raspbian) docker_distribution="raspbian"' in content
+    assert "download.docker.com/linux/${docker_distribution}" in content
+    assert "--require-supported-pi >/dev/null" in content
     assert "curl |" not in content
     assert "rm -rf" not in content
     assert "--preserve-env=HOMEAGENT_HOUSEHOLD_NAME" in content

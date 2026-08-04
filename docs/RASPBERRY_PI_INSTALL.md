@@ -52,8 +52,9 @@ Primary references:
    ```
 
    The script self-elevates, prints a privacy-safe hardware preflight, and installs Docker Engine
-   plus Compose from Docker's signed Raspberry Pi OS apt repository if missing. It refuses to
-   automatically remove conflicting container packages. It then installs the backend on loopback,
+   plus Compose from Docker's signed Debian or Raspberry Pi OS apt repository as selected from the
+   installed OS metadata. Debian 13/Trixie ARM64 is supported. It refuses to automatically remove
+   conflicting container packages. It then installs the backend on loopback,
    initializes the root exactly once, and starts the systemd service. The root token is shown once:
    save it in a password manager and never paste it into chat, logs, shell history, or Git.
 4. From WSL, keep the existing SSH session or open a tunnel. For the currently observed Pi address:

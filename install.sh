@@ -56,6 +56,11 @@ if [[ "${current_hostname}" != "raspi" ]]; then
 fi
 
 "${PI_INSTALLER}" --check
+if ! PYTHONPATH="${REPO_DIR}/src" python3 -m household_agent.hardware.probe \
+  --require-supported-pi >/dev/null; then
+  printf 'This host did not pass the supported Raspberry Pi preflight.\n' >&2
+  exit 2
+fi
 
 install_docker() {
   if [[ ! -r /etc/os-release ]]; then
@@ -65,9 +70,14 @@ install_docker() {
   os_id="$(sed -n 's/^ID=//p' /etc/os-release | tr -d '"' | head -n 1)"
   codename="$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release | tr -d '"' | head -n 1)"
   architecture="$(dpkg --print-architecture)"
-  if [[ "${os_id}" != "raspbian" || "${architecture}" != "arm64" || -z "${codename}" ]]; then
+  case "${os_id}" in
+    debian) docker_distribution="debian" ;;
+    raspbian) docker_distribution="raspbian" ;;
+    *) docker_distribution="" ;;
+  esac
+  if [[ -z "${docker_distribution}" || "${architecture}" != "arm64" || -z "${codename}" ]]; then
     printf '%s\n' \
-      'Automatic Docker installation supports only 64-bit Raspberry Pi OS.' \
+      'Automatic Docker installation supports 64-bit Raspberry Pi OS based on Debian.' \
       "Detected: OS=${os_id:-unknown}, architecture=${architecture:-unknown}, codename=${codename:-unknown}" >&2
     exit 1
   fi
@@ -82,17 +92,19 @@ install_docker() {
     exit 1
   fi
 
-  printf 'Installing Docker Engine from Docker\047s official Raspberry Pi OS repository...\n'
+  printf 'Installing Docker Engine from Docker\047s official %s repository...\n' \
+    "${docker_distribution}"
   apt-get update
   apt-get install -y ca-certificates curl
   install -m 0755 -d /etc/apt/keyrings
   temporary_key="$(mktemp)"
   trap 'rm -f -- "${temporary_key}"' RETURN
   curl --fail --silent --show-error --location \
-    https://download.docker.com/linux/raspbian/gpg --output "${temporary_key}"
+    "https://download.docker.com/linux/${docker_distribution}/gpg" --output "${temporary_key}"
   install -m 0644 "${temporary_key}" /etc/apt/keyrings/docker.asc
-  printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/raspbian %s stable\n' \
-    "${architecture}" "${codename}" >/etc/apt/sources.list.d/docker.list
+  printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/%s %s stable\n' \
+    "${architecture}" "${docker_distribution}" "${codename}" \
+    >/etc/apt/sources.list.d/docker.list
   apt-get update
   apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
   systemctl enable --now docker.service
