@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
+
+_AVAHI_ESCAPE = re.compile(r"\\([0-9]{3})")
 
 
 @dataclass(frozen=True)
@@ -28,7 +31,7 @@ def classify_service(fields: list[str]) -> DiscoveredBridge | None:
     """Classify a single avahi `-p` record without trusting it as an authority source."""
     if len(fields) < 9 or fields[0] != "=":
         return None
-    name, service, address, port = fields[3], fields[4], fields[7], fields[8]
+    name, service, address, port = display_name(fields[3]), fields[4], fields[7], fields[8]
     try:
         numeric_port = int(port)
     except ValueError:
@@ -43,7 +46,7 @@ def classify_service(fields: list[str]) -> DiscoveredBridge | None:
             onboarding="direct_hue",
             notes="Safe direct local control: press the physical Hue bridge button to approve.",
         )
-    if service == "_hap._tcp" and "lutron" in lower:
+    if service == "_hap._tcp" and ("lutron" in lower or "smart bridge 2" in lower):
         return DiscoveredBridge(
             name=name,
             address=address,
@@ -81,17 +84,22 @@ def classify_service(fields: list[str]) -> DiscoveredBridge | None:
 
 
 def discover(records: str) -> list[DiscoveredBridge]:
-    seen: set[tuple[str, str, int, str]] = set()
+    seen: set[tuple[str, str, int]] = set()
     results: list[DiscoveredBridge] = []
     for line in records.splitlines():
         bridge = classify_service(line.split(";"))
         if bridge is None:
             continue
-        key = (bridge.address, bridge.protocol, bridge.port, bridge.name)
+        key = (bridge.address, bridge.protocol, bridge.port)
         if key not in seen:
             seen.add(key)
             results.append(bridge)
     return sorted(results, key=lambda item: (item.protocol, item.name.lower(), item.address))
+
+
+def display_name(value: str) -> str:
+    """Decode Avahi's decimal escape notation for display only."""
+    return _AVAHI_ESCAPE.sub(lambda match: chr(int(match.group(1))), value)
 
 
 def avahi_records() -> str:
