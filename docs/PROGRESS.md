@@ -5,6 +5,15 @@
 The first complete backend pass is implemented. It is vertically usable through FastAPI, CLI,
 typed tool invocation, local simulations, and Scenarios A–H. It contains no production frontend.
 
+## 2026-08-04 — Local bridge onboarding baseline
+
+- Added a direct, local-only Philips Hue bridge adapter plus physical-button pairing helper.
+- Added local mDNS inventory (`./install.sh discover-devices`) that classifies Hue, Lutron,
+  Matter, and HomeKit advertisements without pairing or controlling them.
+- Documented network/VLAN behavior and the reviewed-adapter boundary in `NETWORK_ONBOARDING.md`.
+- Lutron, Matter, and HomeKit paths remain deliberately deferred until their explicit local
+  approval/commissioning flows are implemented; discovery alone never authorizes them.
+
 ## Completed
 
 - All planning/documentation deliverables and source review.
