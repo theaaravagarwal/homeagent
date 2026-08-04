@@ -3,81 +3,90 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#10151f" />
+    <meta name="theme-color" content="#f8f9fc" />
     <title>HomeAgent</title>
     <link rel="stylesheet" href="/assets/homeagent.css" />
   </head>
   <body>
     <main class="application">
       <header class="topbar">
-        <a class="brand" href="/" aria-label="HomeAgent home"><span class="brand-mark">H</span>HomeAgent</a>
-        <div class="connection" id="connection-status" aria-live="polite"><span class="status-dot"></span><span>Checking local service</span></div>
-        <button class="button button-quiet" id="disconnect" type="button" hidden>Disconnect</button>
+        <a class="brand" href="#overview" aria-label="HomeAgent home"><span class="brand-mark">H</span><span>HomeAgent</span></a>
+        <div class="connection" id="connection-status" aria-live="polite"><span class="status-dot"></span><span>Checking your HomeAgent</span></div>
+        <button class="button button-quiet" id="disconnect" type="button" hidden>Sign out</button>
       </header>
 
       <section class="access-view" id="access-panel">
         <div class="access-copy">
-          <p class="kicker">Local household control</p>
-          <h1>Your home,<br />in focus.</h1>
-          <p>HomeAgent keeps your controls, household context, and model routing on your own network.</p>
+          <p class="overline">Your local household assistant</p>
+          <h1>Welcome home.</h1>
+          <p>HomeAgent keeps your household controls and AI on your own network. It is checking whether this browser is already trusted.</p>
         </div>
         <form class="access-card" id="access-form">
-          <div class="access-card-heading"><h2>Connect this browser</h2><p>Your access token remains in this tab only.</p></div>
-          <label for="access-token">Browser token</label>
-          <input id="access-token" name="access-token" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the token from your Pi" required />
-          <button class="button button-primary" type="submit">Open HomeAgent <span aria-hidden="true">→</span></button>
-          <p class="field-note">Need one? Run <code>./install.sh browser-token</code> on the Pi.</p>
+          <div class="access-card-heading"><h2>Connect this browser</h2><p>Normally, private home-network access opens automatically.</p></div>
+          <label for="access-token">Browser token <span>optional</span></label>
+          <input id="access-token" name="access-token" type="password" autocomplete="off" spellcheck="false" placeholder="Paste a browser token if asked" />
+          <button class="button button-primary" type="submit">Continue <span aria-hidden="true">→</span></button>
+          <p class="field-note">If private-network access is disabled, generate a token on the Pi with <code>./install.sh browser-token</code>.</p>
           <p class="form-message" id="access-message" role="alert"></p>
         </form>
       </section>
 
-      <section class="console" id="console" hidden>
-        <aside class="sidebar" aria-label="HomeAgent sections">
-          <div class="sidebar-household"><span class="sidebar-label">Household</span><strong id="household-name">Your household</strong></div>
+      <section class="shell" id="console" hidden>
+        <aside class="sidebar" aria-label="HomeAgent navigation">
+          <div class="household"><span>Household</span><strong id="household-name">Your home</strong></div>
           <nav class="navigation">
-            <a class="nav-link active" href="#ask"><span>Ask</span></a>
-            <a class="nav-link" href="#home"><span>Home</span></a>
-            <a class="nav-link" href="#approvals"><span>Approvals</span><span class="count" id="pending-count" hidden>0</span></a>
-            <a class="nav-link" href="#connections"><span>Connections</span></a>
+            <a class="nav-link active" href="#overview" data-route="overview"><span class="nav-icon">○</span><span>Overview</span></a>
+            <a class="nav-link" href="#ask" data-route="ask"><span class="nav-icon">✦</span><span>Ask HomeAgent</span></a>
+            <a class="nav-link" href="#home" data-route="home"><span class="nav-icon">⌂</span><span>Home</span></a>
+            <a class="nav-link" href="#approvals" data-route="approvals"><span class="nav-icon">✓</span><span>Approvals</span><span class="count" id="pending-count" hidden>0</span></a>
+            <a class="nav-link" href="#connections" data-route="connections"><span class="nav-icon">⌁</span><span>Connections</span></a>
+            <a class="nav-link" href="#settings" data-route="settings"><span class="nav-icon">·</span><span>Settings</span></a>
           </nav>
-          <div class="sidebar-footer"><span class="status-dot"></span><span>Policy guard active</span></div>
+          <div class="sidebar-footer"><span class="status-dot"></span><span>Local policy protection on</span></div>
         </aside>
 
         <div class="workspace">
-          <header class="workspace-header"><div><p class="kicker">HomeAgent / local session</p><h1>Good to have you back.</h1></div><p class="workspace-status">Your requests stay on the home network unless you explicitly change that policy.</p></header>
+          <header class="page-header"><div><p class="overline" id="page-kicker">HomeAgent</p><h1 id="page-title">Your home, at a glance.</h1></div><button class="button button-quiet" id="refresh-page" type="button">Refresh</button></header>
 
-          <section class="ask-panel" id="ask">
-            <div class="ask-heading"><div><h2>What can I take care of?</h2><p>Control your home or ask a question.</p></div><span class="processing-badge" id="processing-badge">Local</span></div>
-            <div class="chat-log" id="chat-log" aria-live="polite" aria-label="Conversation"><article class="message agent"><p>I’m ready. Ask about your home, or ask me a regular question.</p></article></div>
-            <form class="chat-form" id="chat-form">
-              <label class="sr-only" for="chat-text">Message HomeAgent</label>
-              <textarea id="chat-text" rows="2" maxlength="8192" placeholder="Message HomeAgent" required></textarea>
-              <button class="button button-primary" id="send-button" type="submit">Send <span aria-hidden="true">↵</span></button>
-            </form>
-            <div class="suggestions" aria-label="Suggested requests">
-              <button type="button" data-prompt="What time is it?">What time is it?</button>
-              <button type="button" data-prompt="What lights are on?">What lights are on?</button>
-              <button type="button" data-prompt="Turn on the kitchen lights">Turn on kitchen lights</button>
-              <button type="button" data-prompt="What can you do?">What can you do?</button>
+          <section class="page active" id="page-overview" data-page="overview">
+            <div class="overview-intro"><p>Everything important, without the noise.</p><button class="button button-primary" type="button" data-go="ask">Ask HomeAgent <span aria-hidden="true">→</span></button></div>
+            <div class="overview-status" id="overview-status" aria-live="polite"><span class="skeleton wide"></span><span class="skeleton"></span><span class="skeleton"></span></div>
+            <div class="split-heading"><h2>Home right now</h2><button class="text-button" type="button" data-go="home">View all devices</button></div>
+            <div class="overview-devices" id="overview-devices"></div>
+            <div class="split-heading spaced"><h2>Needs your attention</h2><button class="text-button" type="button" data-go="approvals">View approvals</button></div>
+            <div class="empty-state compact" id="overview-approvals"><strong>Nothing is waiting.</strong><span>Requests that need a person will show up here.</span></div>
+          </section>
+
+          <section class="page" id="page-ask" data-page="ask" hidden>
+            <div class="ask-card">
+              <div class="ask-heading"><div><h2>What can I take care of?</h2><p>Ask about your home, or ask a normal question.</p></div><span class="processing-badge" id="processing-badge">Local</span></div>
+              <div class="chat-log" id="chat-log" aria-live="polite" aria-label="Conversation"><article class="message agent"><p>I’m ready. Try asking about your home or anything else you want help with.</p></article></div>
+              <form class="chat-form" id="chat-form"><label class="sr-only" for="chat-text">Message HomeAgent</label><textarea id="chat-text" rows="2" maxlength="8192" placeholder="Message HomeAgent"></textarea><button class="button button-primary" id="send-button" type="submit">Send <span aria-hidden="true">↵</span></button></form>
+              <div class="suggestions" aria-label="Suggested requests"><button type="button" data-prompt="What time is it?">What time is it?</button><button type="button" data-prompt="What lights are on?">What lights are on?</button><button type="button" data-prompt="Turn on the kitchen lights">Turn on kitchen lights</button><button type="button" data-prompt="What can you do?">What can you do?</button></div>
             </div>
           </section>
 
-          <section class="content-section" id="home">
-            <header class="section-header"><div><p class="kicker">Right now</p><h2>Home state</h2></div><button class="button button-quiet" id="refresh-home" type="button">Refresh</button></header>
+          <section class="page" id="page-home" data-page="home" hidden>
+            <div class="page-intro"><h2>Home state</h2><p>HomeAgent only shows devices this household account is allowed to see.</p></div>
             <div class="summary-strip" id="home-summary" aria-live="polite"><span class="skeleton wide"></span><span class="skeleton"></span><span class="skeleton"></span></div>
             <div class="device-list" id="device-list" aria-live="polite"></div>
           </section>
 
-          <section class="content-section" id="approvals">
-            <header class="section-header"><div><p class="kicker">Review needed</p><h2>Approvals</h2></div><button class="button button-quiet" id="refresh-confirmations" type="button">Refresh</button></header>
-            <div class="empty-state" id="confirmation-empty"><strong>Nothing is waiting.</strong><span>Exact requests that need a person will appear here.</span></div>
+          <section class="page" id="page-approvals" data-page="approvals" hidden>
+            <div class="page-intro"><h2>Approvals</h2><p>HomeAgent always shows the exact request before anything consequential happens.</p></div>
+            <div class="empty-state" id="confirmation-empty"><strong>Nothing is waiting.</strong><span>Requests that need a person will appear here.</span></div>
             <div class="approval-list" id="approval-list"></div>
           </section>
 
-          <section class="content-section" id="connections">
-            <header class="section-header"><div><p class="kicker">Behind the scenes</p><h2>Connections</h2></div><button class="button button-quiet" id="refresh-connections" type="button">Refresh</button></header>
-            <div class="connection-list" id="connection-grid"></div>
-            <p class="footnote">Unavailable services are never silently routed to the cloud. Deterministic local controls continue to work.</p>
+          <section class="page" id="page-connections" data-page="connections" hidden>
+            <div class="page-intro"><h2>Connections</h2><p>See what is available on your home network.</p></div>
+            <div class="connection-list" id="connection-list"></div>
+            <p class="footnote">Unavailable services are never silently sent to the cloud. Basic local home controls keep working.</p>
+          </section>
+
+          <section class="page" id="page-settings" data-page="settings" hidden>
+            <div class="page-intro"><h2>Settings</h2><p>HomeAgent is currently set up as a local appliance.</p></div>
+            <div class="settings-list"><article><strong>Access</strong><span id="access-mode">Checking access mode…</span></article><article><strong>Model routing</strong><span>Ollama stays on your local network. Cloud providers are disabled.</span></article><article><strong>Safety</strong><span>HomeAgent’s policy engine checks every request before it changes anything.</span></article></div>
           </section>
         </div>
       </section>

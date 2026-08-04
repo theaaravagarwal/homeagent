@@ -16,6 +16,7 @@ model_provider="${HOMEAGENT_MODEL_PROVIDER:-fake}"
 model_name="${HOMEAGENT_MODEL_NAME:-qwen3:8b}"
 ollama_url="${HOMEAGENT_OLLAMA_URL:-http://127.0.0.1:11434}"
 allow_lan_models="${HOMEAGENT_ALLOW_LAN_MODELS:-false}"
+trusted_lan_root_access="${HOMEAGENT_TRUSTED_LAN_ROOT_ACCESS:-false}"
 household_name="${HOMEAGENT_HOUSEHOLD_NAME:-My Household}"
 root_name="${HOMEAGENT_ROOT_NAME:-Owner}"
 root_slug="${HOMEAGENT_ROOT_SLUG:-owner}"
@@ -108,6 +109,49 @@ run_browser_token() {
     exec -T household-agent homeagent access browser-token
 }
 
+run_trusted_home_network() {
+  local enabled="true"
+  if [[ "${1:-}" == "--disable" ]]; then
+    enabled="false"
+    shift
+  fi
+  if [[ "$#" -ne 0 ]]; then
+    printf 'Usage: ./install.sh trust-home-network [--disable]\n' >&2
+    exit 2
+  fi
+  if [[ "${EUID}" -ne 0 ]]; then
+    if [[ "${enabled}" == "false" ]]; then
+      exec sudo -- "${REPO_DIR}/install.sh" trust-home-network --disable
+    fi
+    exec sudo -- "${REPO_DIR}/install.sh" trust-home-network
+  fi
+  if [[ ! -f "${ENV_FILE}" ]]; then
+    printf 'Install HomeAgent first with ./install.sh.\n' >&2
+    exit 1
+  fi
+  if ! grep -qx 'HOUSEHOLD_AGENT_BIND_ADDRESS=0.0.0.0' "${ENV_FILE}"; then
+    printf 'Trusted home-network access needs LAN app access. Re-run ./install.sh and choose private home Wi-Fi first.\n' >&2
+    exit 1
+  fi
+  local temporary_env
+  temporary_env="$(mktemp)"
+  trap 'rm -f -- "${temporary_env}"' RETURN
+  awk -v value="${enabled}" '\
+    !/^HOUSEHOLD_AGENT_TRUSTED_LAN_ROOT_ACCESS=/ { print }\
+    END { print "HOUSEHOLD_AGENT_TRUSTED_LAN_ROOT_ACCESS=" value }\
+  ' "${ENV_FILE}" >"${temporary_env}"
+  install -m 0600 -- "${temporary_env}" "${ENV_FILE}"
+  systemctl restart household-agent-compose.service
+  if [[ "${enabled}" == "true" ]]; then
+    printf '%s\n' \
+      'Trusted home-network access is on.' \
+      'HomeAgent now opens without a browser token for private IP addresses on this LAN.' \
+      'Turn it off later with: ./install.sh trust-home-network --disable'
+  else
+    printf 'Trusted home-network access is off; browser tokens are required again.\n'
+  fi
+}
+
 if [[ "${1:-}" == "connect-hue" ]]; then
   run_hue_onboarding "$@"
   exit 0
@@ -128,6 +172,11 @@ if [[ "${1:-}" == "browser-token" ]]; then
   run_browser_token
   exit 0
 fi
+if [[ "${1:-}" == "trust-home-network" ]]; then
+  shift
+  run_trusted_home_network "$@"
+  exit 0
+fi
 if [[ "${1:-}" == "discover-devices" ]]; then
   if [[ "${#original_args[@]}" -ne 1 ]]; then
     printf 'discover-devices does not accept additional options.\n' >&2
@@ -138,7 +187,7 @@ fi
 
 usage() {
   printf '%s\n' \
-    'Usage: ./install.sh [--lan] [--non-interactive] | ./install.sh discover-devices | ./install.sh connect-hue | ./install.sh setup-home-assistant | ./install.sh browser-token' \
+    'Usage: ./install.sh [--lan] [--non-interactive] | ./install.sh discover-devices | ./install.sh connect-hue | ./install.sh setup-home-assistant | ./install.sh browser-token | ./install.sh trust-home-network' \
     '' \
     'With no options, guides you through a short interactive setup.' \
     '  --lan              Preselect trusted home-network access.' \
@@ -146,6 +195,7 @@ usage() {
     '  connect-hue        Find a local Philips Hue Bridge and pair after its button is pressed.' \
     '  setup-home-assistant Install the separate local Home Assistant Container for vendor integrations.' \
     '  browser-token       Print a short-lived HomeAgent browser-console token (requires local admin access).' \
+    '  trust-home-network  Let private-LAN browsers use the root profile without a token.' \
     '  discover-devices   Safely list local HomeKit, Matter, Hue, and Lutron advertisements.' \
     '  --help             Show this help.'
 }
@@ -175,7 +225,7 @@ if [[ ! -x "${PI_INSTALLER}" || ! -f "${WIZARD}" || ! -f "${REPO_DIR}/pyproject.
 fi
 
 printf '%s\n' \
-  'Household Agent Raspberry Pi bootstrap' \
+  'HomeAgent Raspberry Pi bootstrap' \
   '  expected hostname: raspi' \
   '  setup: guided when run without --non-interactive' \
   '  persistent data: named Docker volume'
@@ -286,6 +336,7 @@ HOMEAGENT_INSTALL_MODEL_PROVIDER="${model_provider}" \
 HOMEAGENT_INSTALL_MODEL_NAME="${model_name}" \
 HOMEAGENT_INSTALL_OLLAMA_URL="${ollama_url}" \
 HOMEAGENT_INSTALL_ALLOW_LAN_MODELS="${allow_lan_models}" \
+HOMEAGENT_INSTALL_TRUSTED_LAN_ROOT_ACCESS="false" \
   "${PI_INSTALLER}" --install
 
 docker compose --project-directory "${REPO_DIR}" \
@@ -302,12 +353,13 @@ if [[ "${lan_enabled}" == "true" ]]; then
   HOMEAGENT_INSTALL_MODEL_NAME="${model_name}" \
   HOMEAGENT_INSTALL_OLLAMA_URL="${ollama_url}" \
   HOMEAGENT_INSTALL_ALLOW_LAN_MODELS="${allow_lan_models}" \
+  HOMEAGENT_INSTALL_TRUSTED_LAN_ROOT_ACCESS="true" \
     "${PI_INSTALLER}" --install --lan
 fi
 
 pi_user="${SUDO_USER:-<pi-user>}"
 printf '\n%s\n' \
-  'Installation complete.' \
+  'HomeAgent installation complete.' \
   'From WSL, connect with:' \
   "  ssh -L 8787:127.0.0.1:8787 ${pi_user}@raspi.local" \
   'Then open this on Windows:' \
@@ -316,6 +368,6 @@ printf '\n%s\n' \
   '  sudo systemctl status household-agent-compose.service'
 if [[ "${lan_enabled}" == "true" ]]; then
   printf '%s\n' \
-    'Trusted-LAN API access is also enabled at http://raspi.local:8787/docs.' \
+    'Trusted home-network access is enabled at http://raspi.local:8787/ (no browser token needed).' \
     'Never port-forward 8787 from the public internet.'
 fi

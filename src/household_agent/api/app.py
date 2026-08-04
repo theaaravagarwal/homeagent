@@ -7,6 +7,7 @@ import time
 from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID, uuid4
@@ -243,14 +244,35 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
         )
 
     async def actor_dependency(
+        request: Request,
         authorization: Annotated[str | None, Header()] = None,
     ) -> ActorContext:
-        if not authorization or not authorization.lower().startswith("bearer "):
-            raise AuthenticationError()
-        actor = await services.identity.authenticate_token(authorization.split(" ", 1)[1])
-        if not actor.has_scope("api:access"):
-            raise AuthenticationError("bearer token is not valid for the API")
-        return actor
+        if authorization and authorization.lower().startswith("bearer "):
+            actor = await services.identity.authenticate_token(authorization.split(" ", 1)[1])
+            if not actor.has_scope("api:access"):
+                raise AuthenticationError("bearer token is not valid for the API")
+            return actor
+        if configured.trusted_lan_root_access and request.client is not None:
+            try:
+                client_address = ip_address(request.client.host)
+            except ValueError:
+                client_address = None
+            if client_address is not None and (
+                client_address.is_private or client_address.is_loopback
+            ):
+                household_id = await services.identity.default_household_id()
+                async with services.database.session() as session:
+                    household = await session.get(HouseholdRow, str(household_id))
+                if household is not None and household.root_user_id is not None:
+                    # Deliberate opt-in appliance mode: anyone on the trusted private LAN uses the
+                    # root's convenient profile. The source remains visible in every audit event.
+                    return await services.identity.actor_for_user(
+                        household_id,
+                        UUID(household.root_user_id),
+                        assurance=IdentityAssurance.TRUSTED_DEVICE,
+                        source="trusted_private_lan",
+                    )
+        raise AuthenticationError()
 
     Actor = Annotated[ActorContext, Depends(actor_dependency)]
 

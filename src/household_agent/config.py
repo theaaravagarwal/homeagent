@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     bind_host: str = "127.0.0.1"
     bind_port: int = Field(default=8787, ge=1, le=65535)
     allow_lan_bind: bool = False
+    trusted_lan_root_access: bool = False
     demo_mode: bool = True
     test_mode: bool = False
     model_provider: str = "ollama"

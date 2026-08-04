@@ -1,11 +1,21 @@
 (() => {
   "use strict";
+
   let token = null;
+  let accessMode = "Browser token required";
   const $ = (id) => document.getElementById(id);
   const accessPanel = $("access-panel");
   const consolePanel = $("console");
   const status = $("connection-status");
   const messageTemplate = $("message-template");
+  const routes = {
+    overview: { title: "Your home, at a glance.", kicker: "HomeAgent" },
+    ask: { title: "Ask HomeAgent.", kicker: "Your local assistant" },
+    home: { title: "Your home right now.", kicker: "Home" },
+    approvals: { title: "Review what needs you.", kicker: "Approvals" },
+    connections: { title: "Your local connections.", kicker: "Connections" },
+    settings: { title: "Simple by default.", kicker: "Settings" },
+  };
 
   function setStatus(text, kind = "") {
     status.className = `connection ${kind}`;
@@ -23,6 +33,20 @@
     return payload;
   }
 
+  function currentRoute() {
+    const route = location.hash.slice(1);
+    return routes[route] ? route : "overview";
+  }
+
+  function showRoute(route = currentRoute()) {
+    const config = routes[route] || routes.overview;
+    document.querySelectorAll("[data-page]").forEach((page) => { page.hidden = page.dataset.page !== route; });
+    document.querySelectorAll("[data-route]").forEach((link) => { link.classList.toggle("active", link.dataset.route === route); });
+    $("page-title").textContent = config.title;
+    $("page-kicker").textContent = config.kicker;
+    if (location.hash.slice(1) !== route) location.hash = route;
+  }
+
   function addMessage(text, kind = "agent", detail = "") {
     const node = messageTemplate.content.firstElementChild.cloneNode(true);
     node.classList.add(kind);
@@ -38,42 +62,65 @@
     return Object.entries(values || {}).map(([key, value]) => `${key}: ${String(value)}`).join(" · ") || "No reported state";
   }
 
-  function renderDevices(rooms, devices) {
+  function deviceRows(rooms, devices) {
     const roomById = new Map(rooms.map((room) => [room.id, room]));
-    const list = $("device-list");
-    const summary = $("home-summary");
-    list.replaceChildren(); summary.replaceChildren();
-    const available = devices.filter((device) => device.state?.available !== false).length;
-    [["Devices", devices.length], ["Available", available], ["Rooms", rooms.length]].forEach(([name, value]) => {
-      const pill = document.createElement("span"); pill.className = "summary-pill";
-      const strong = document.createElement("strong"); strong.textContent = `${value} `; pill.append(strong, document.createTextNode(name)); summary.append(pill);
-    });
-    if (!devices.length) { list.textContent = "No HomeAgent devices are available to this account."; return; }
+    const fragment = document.createDocumentFragment();
     devices.forEach((device) => {
       const row = document.createElement("article"); row.className = "device-row";
       const info = document.createElement("div");
       const name = document.createElement("div"); name.className = "device-name"; name.textContent = device.name;
       const meta = document.createElement("div"); meta.className = "device-meta"; meta.textContent = `${roomById.get(device.room_id)?.name || "Unassigned"} · ${device.kind}`;
       const state = document.createElement("div"); state.className = "device-state"; state.textContent = stateText(device.state?.values);
-      info.append(name, meta); row.append(info, state); list.append(row);
+      info.append(name, meta); row.append(info, state); fragment.append(row);
     });
+    return fragment;
+  }
+
+  function renderHome(rooms, devices) {
+    const available = devices.filter((device) => device.state?.available !== false).length;
+    const summary = $("home-summary"); const overview = $("overview-status");
+    [summary, overview].forEach((target) => {
+      target.replaceChildren();
+      [["Devices", devices.length], ["Available", available], ["Rooms", rooms.length]].forEach(([name, value]) => {
+        const pill = document.createElement("span"); pill.className = "summary-pill";
+        const strong = document.createElement("strong"); strong.textContent = `${value} `;
+        pill.append(strong, document.createTextNode(name)); target.append(pill);
+      });
+    });
+    const list = $("device-list"); const preview = $("overview-devices");
+    list.replaceChildren(deviceRows(rooms, devices)); preview.replaceChildren(deviceRows(rooms, devices));
+    if (!devices.length) list.textContent = "No devices are available to this household account.";
+  }
+
+  function renderOverviewApprovals(items) {
+    const target = $("overview-approvals");
+    target.replaceChildren();
+    const strong = document.createElement("strong");
+    const span = document.createElement("span");
+    if (!items.length) {
+      strong.textContent = "Nothing is waiting.";
+      span.textContent = "Requests that need a person will show up here.";
+      target.append(strong, span);
+      return;
+    }
+    strong.textContent = `${items.length} request${items.length === 1 ? "" : "s"} needs your attention.`;
+    span.textContent = items[0].explanation;
+    target.append(strong, span);
   }
 
   function confirmationAction(item, decision) {
-    return async () => {
-      const button = document.activeElement;
-      if (button instanceof HTMLButtonElement) button.disabled = true;
+    return async (event) => {
+      const button = event.currentTarget; button.disabled = true;
       try {
         await request(`/api/v1/confirmations/${item.id}/${decision}`, { method: "POST", body: JSON.stringify({ action_hash: item.action_hash }) });
-        addMessage(decision === "approve" ? "Approval recorded and the exact request was executed." : "Request rejected.", "agent", "Confirmation");
-        await refreshConfirmations(); await refreshHome();
-      } catch (error) { addMessage(error.message, "error", "Confirmation was not changed"); }
-      finally { if (button instanceof HTMLButtonElement) button.disabled = false; }
+        addMessage(decision === "approve" ? "Approved. HomeAgent carried out that exact request." : "That request was rejected.", "agent", "Approval");
+        await refreshAll();
+      } catch (error) { addMessage(error.message, "error", "Nothing was changed"); }
+      finally { button.disabled = false; }
     };
   }
 
-  async function refreshConfirmations() {
-    const items = await request("/api/v1/confirmations");
+  function renderConfirmations(items) {
     const list = $("approval-list"); const empty = $("confirmation-empty"); const count = $("pending-count");
     list.replaceChildren(); empty.hidden = Boolean(items.length); count.hidden = !items.length; count.textContent = String(items.length);
     items.forEach((item) => {
@@ -91,8 +138,6 @@
     });
   }
 
-  async function refreshHome() { const [rooms, devices] = await Promise.all([request("/api/v1/rooms"), request("/api/v1/devices")]); renderDevices(rooms, devices); }
-
   function integrationItem(name, detail, state = "ready") {
     const item = document.createElement("article"); item.className = "connection-item";
     const title = document.createElement("strong"); title.textContent = name;
@@ -102,49 +147,51 @@
 
   async function refreshConnections() {
     const [integrations, model] = await Promise.all([request("/api/v1/integrations/health"), request("/api/v1/models")]);
-    const grid = $("connection-grid"); grid.replaceChildren();
+    const list = $("connection-list"); list.replaceChildren();
     const modelReady = model.status === "ready" || model.available === true;
-    grid.append(integrationItem("Local AI", modelReady ? "Available on your network" : "Unavailable — local deterministic controls still work", modelReady ? "ready" : "unavailable"));
-    integrations.forEach((integration) => grid.append(integrationItem(integration.name, integration.enabled ? integration.status : "Disabled", integration.status === "ready" ? "ready" : "unavailable")));
+    list.append(integrationItem("Local AI", modelReady ? "Available on your network" : "Unavailable — local controls still work", modelReady ? "ready" : "unavailable"));
+    integrations.forEach((integration) => list.append(integrationItem(integration.name, integration.enabled ? integration.status : "Disabled", integration.status === "ready" ? "ready" : "unavailable")));
   }
 
   async function refreshAll() {
     try {
-      const households = await request("/api/v1/households");
-      $("household-name").textContent = households[0]?.name || "Your household";
-      await Promise.all([refreshHome(), refreshConfirmations(), refreshConnections()]);
-    } catch (error) { addMessage(error.message, "error", "Could not refresh HomeAgent"); }
+      const [households, users, rooms, devices, confirmations] = await Promise.all([
+        request("/api/v1/households"), request("/api/v1/users"), request("/api/v1/rooms"), request("/api/v1/devices"), request("/api/v1/confirmations"),
+      ]);
+      $("household-name").textContent = households[0]?.name || "Your home";
+      $("access-mode").textContent = `${accessMode}. ${users.length} household member${users.length === 1 ? "" : "s"} configured.`;
+      renderHome(rooms, devices); renderConfirmations(confirmations); renderOverviewApprovals(confirmations);
+      await refreshConnections();
+    } catch (error) { addMessage(error.message, "error", "HomeAgent could not refresh this page"); }
   }
 
-  async function connect(value) {
-    token = value.trim();
+  async function connect(value, mode) {
+    token = value.trim() || null;
     await request("/api/v1/sessions");
+    accessMode = mode;
     $("access-token").value = "";
-    accessPanel.hidden = true; consolePanel.hidden = false; $("disconnect").hidden = false;
-    setStatus("Connected locally", "ready"); await refreshAll();
+    accessPanel.hidden = true; consolePanel.hidden = false; $("disconnect").hidden = !token;
+    setStatus("Connected to your home", "ready"); showRoute(); await refreshAll();
   }
 
   $("access-form").addEventListener("submit", async (event) => {
     event.preventDefault(); const input = $("access-token"); const message = $("access-message"); const button = event.submitter;
     message.textContent = ""; button.disabled = true;
-    try { await connect(input.value); } catch (error) { token = null; message.textContent = error.message || "That token could not open HomeAgent."; }
+    try { await connect(input.value, "Browser token access"); } catch (error) { token = null; message.textContent = error.message || "This browser could not connect."; }
     finally { button.disabled = false; }
   });
-  $("disconnect").addEventListener("click", () => { token = null; consolePanel.hidden = true; accessPanel.hidden = false; $("disconnect").hidden = true; setStatus("Local service is ready", "ready"); });
+  $("disconnect").addEventListener("click", () => { token = null; consolePanel.hidden = true; accessPanel.hidden = false; $("disconnect").hidden = true; setStatus("Checking your HomeAgent"); });
   $("chat-form").addEventListener("submit", async (event) => {
     event.preventDefault(); const text = $("chat-text").value.trim(); if (!text) return; const button = $("send-button");
     addMessage(text, "user"); $("chat-text").value = ""; button.disabled = true;
-    try { const response = await request("/api/v1/agent/requests", { method: "POST", body: JSON.stringify({ text }) }); addMessage(response.message, "agent", `${response.status.replaceAll("_", " ")} · ${response.processed_by}`); if (response.confirmation_id) await refreshConfirmations(); await refreshHome(); }
+    try { const response = await request("/api/v1/agent/requests", { method: "POST", body: JSON.stringify({ text }) }); addMessage(response.message, "agent", `${response.status.replaceAll("_", " ")} · ${response.processed_by}`); await refreshAll(); }
     catch (error) { addMessage(error.message, "error", "HomeAgent did not execute anything"); }
     finally { button.disabled = false; }
   });
   document.querySelectorAll("[data-prompt]").forEach((button) => button.addEventListener("click", () => { $("chat-text").value = button.dataset.prompt; $("chat-text").focus(); }));
-  document.querySelectorAll(".nav-link").forEach((link) => link.addEventListener("click", () => {
-    document.querySelectorAll(".nav-link").forEach((item) => item.classList.remove("active"));
-    link.classList.add("active");
-  }));
-  $("refresh-home").addEventListener("click", () => refreshHome().catch((error) => addMessage(error.message, "error")));
-  $("refresh-confirmations").addEventListener("click", () => refreshConfirmations().catch((error) => addMessage(error.message, "error")));
-  $("refresh-connections").addEventListener("click", () => refreshConnections().catch((error) => addMessage(error.message, "error")));
-  request("/health").then(() => setStatus("Local service is ready", "ready")).catch(() => setStatus("Local service is unavailable", "error"));
+  document.querySelectorAll("[data-go]").forEach((button) => button.addEventListener("click", () => { location.hash = button.dataset.go; }));
+  $("refresh-page").addEventListener("click", () => refreshAll());
+  window.addEventListener("hashchange", () => showRoute());
+
+  request("/health").then(() => { setStatus("HomeAgent is ready", "ready"); return connect("", "Trusted home-network access"); }).catch(() => { setStatus("HomeAgent is ready", "ready"); });
 })();

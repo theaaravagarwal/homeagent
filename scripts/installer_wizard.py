@@ -252,13 +252,16 @@ def configure_ollama(suggested_url: str) -> tuple[str, str, str, bool]:
 
 
 def run(suggested_ollama_url: str, forced_lan: bool) -> dict[str, object]:
-    print("\nHousehold Agent setup")
+    print("\nHomeAgent setup")
     print("Choose the simple defaults now; every setting can be changed later.")
     lan_enabled = (
         forced_lan
         or choose(
-            "How should devices on your home network open the app?",
-            ["Directly on the same Wi-Fi/LAN", "Only through an SSH tunnel"],
+            "How should your household open HomeAgent?",
+            [
+                "Private home Wi-Fi (open directly, no browser sign-in)",
+                "Only through an SSH tunnel",
+            ],
             1,
         )
         == 1
@@ -281,7 +284,10 @@ def run(suggested_ollama_url: str, forced_lan: bool) -> dict[str, object]:
     household_name = text_value("Household name", "My Household")
     root_name = text_value("Your display name", "Owner")
     print("\nReady to install")
-    print(f"  App access: {'home network' if lan_enabled else 'SSH tunnel only'}")
+    print(
+        "  App access: "
+        + ("private home Wi-Fi, no browser sign-in" if lan_enabled else "SSH tunnel only")
+    )
     print(f"  AI: {model + ' at ' + ollama_url if provider == 'ollama' else 'configure later'}")
     print(f"  Household: {household_name}")
     print(f"  Owner: {root_name}")

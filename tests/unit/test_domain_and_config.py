@@ -76,6 +76,8 @@ def test_settings_bind_and_urls() -> None:
         Settings(bind_host="0.0.0.0", _env_file=None)  # noqa: S104 - verifying rejection
     lan = Settings(bind_host="0.0.0.0", allow_lan_bind=True, _env_file=None)  # noqa: S104
     assert lan.allow_lan_bind
+    trusted_lan = Settings(trusted_lan_root_access=True, _env_file=None)
+    assert trusted_lan.trusted_lan_root_access
     container = Settings(
         bind_host="0.0.0.0",  # noqa: S104 - explicit container profile
         deployment_profile="container",

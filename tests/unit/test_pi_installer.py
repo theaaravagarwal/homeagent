@@ -60,7 +60,7 @@ def test_guided_installer_writes_selected_safe_settings(tmp_path: Path) -> None:
     )
     choices = json.loads(output.read_text(encoding="utf-8"))
 
-    assert "Household Agent setup" in completed.stdout
+    assert "HomeAgent setup" in completed.stdout
     assert choices == {
         "lan_enabled": True,
         "model_provider": "fake",
@@ -85,7 +85,7 @@ def test_guided_installer_can_preselect_lan_without_access_question(tmp_path: Pa
     choices = json.loads(output.read_text(encoding="utf-8"))
 
     assert choices["lan_enabled"] is True
-    assert "How should devices" not in completed.stdout
+    assert "How should your household" not in completed.stdout
 
 
 def test_ollama_discovery_lists_only_valid_private_servers() -> None:
@@ -137,3 +137,4 @@ def test_pi_compose_keeps_security_and_persistence_boundaries() -> None:
     assert "cap_drop:" in compose and "- ALL" in compose
     assert "household-agent-data:/data" in compose
     assert "MODEL_PROVIDER:-fake" in compose
+    assert "TRUSTED_LAN_ROOT_ACCESS:-false" in compose

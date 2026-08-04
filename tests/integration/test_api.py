@@ -59,6 +59,31 @@ async def test_health_readiness_auth_and_home_api(backend: SeededBackend) -> Non
         ).status_code == 200
 
 
+async def test_explicit_trusted_private_lan_mode_uses_root_policy_without_a_token(
+    backend: SeededBackend,
+) -> None:
+    backend.container.settings.trusted_lan_root_access = True
+    app = create_app(backend.container.settings, container=backend.container)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=("10.0.0.42", 12345)),
+            base_url="http://test",
+        ) as client:
+            assert (await client.get("/api/v1/devices")).status_code == 200
+            response = await client.post(
+                "/api/v1/agent/requests", json={"text": "What time is it?"}
+            )
+            assert response.status_code == 200
+            assert response.json()["processed_by"] == "deterministic"
+    app = create_app(backend.container.settings, container=backend.container)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=("8.8.8.8", 12345)),
+            base_url="http://test",
+        ) as client:
+            assert (await client.get("/api/v1/devices")).status_code == 401
+
+
 async def test_agent_api_and_structured_errors(backend: SeededBackend) -> None:
     async with client_for(backend) as client:
         response = await client.post(

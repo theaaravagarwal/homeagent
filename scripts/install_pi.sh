@@ -16,6 +16,7 @@ model_provider="${HOMEAGENT_INSTALL_MODEL_PROVIDER:-fake}"
 model_name="${HOMEAGENT_INSTALL_MODEL_NAME:-qwen3:8b}"
 ollama_url="${HOMEAGENT_INSTALL_OLLAMA_URL:-http://127.0.0.1:11434}"
 allow_lan_models="${HOMEAGENT_INSTALL_ALLOW_LAN_MODELS:-false}"
+trusted_lan_root_access="${HOMEAGENT_INSTALL_TRUSTED_LAN_ROOT_ACCESS:-false}"
 
 usage() {
   printf '%s\n' \
@@ -94,6 +95,10 @@ if [[ "${allow_lan_models}" != "true" && "${allow_lan_models}" != "false" ]]; th
   printf 'The LAN-model setting is invalid.\n' >&2
   exit 2
 fi
+if [[ "${trusted_lan_root_access}" != "true" && "${trusted_lan_root_access}" != "false" ]]; then
+  printf 'The trusted-home-network setting is invalid.\n' >&2
+  exit 2
+fi
 
 if [[ "${allow_unsupported}" == "true" ]]; then
   run_probe
@@ -143,6 +148,7 @@ printf '%s\n' \
   "HOUSEHOLD_AGENT_MODEL_NAME=${model_name}" \
   "HOUSEHOLD_AGENT_OLLAMA_URL=${ollama_url}" \
   "HOUSEHOLD_AGENT_ALLOW_LAN_MODELS=${allow_lan_models}" \
+  "HOUSEHOLD_AGENT_TRUSTED_LAN_ROOT_ACCESS=${trusted_lan_root_access}" \
   'HOUSEHOLD_AGENT_HOME_GATEWAY=simulated' \
   'HOUSEHOLD_AGENT_DEMO_MODE=false' >"${ENV_FILE}"
 chmod 0600 -- "${ENV_FILE}"
