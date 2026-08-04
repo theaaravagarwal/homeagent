@@ -1,4 +1,5 @@
 from scripts.discover_home_network import discover
+from scripts.link_hue import validate_bridge_url
 
 
 def test_network_discovery_classifies_only_known_local_advertisements() -> None:
@@ -28,3 +29,10 @@ def test_network_discovery_deduplicates_advertisements() -> None:
     found = discover(f"{record}\n{record}")
     assert len(found) == 1
     assert found[0].onboarding == "homekit_review_required"
+
+
+def test_manual_hue_bridge_requires_a_private_numeric_origin() -> None:
+    assert validate_bridge_url("http://10.0.0.2:8080") == "http://10.0.0.2:8080"
+    assert validate_bridge_url("http://hue.local") is None
+    assert validate_bridge_url("https://10.0.0.2") is None
+    assert validate_bridge_url("http://8.8.8.8") is None

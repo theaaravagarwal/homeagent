@@ -31,7 +31,8 @@ The installer works on DHCP or static-address networks and only needs the Pi to 
 It does not require the phone, Pi, and IoT devices to share a flat subnet. If an IoT VLAN blocks
 multicast, discovery may show nothing even while a reviewed bridge IP is reachable. In that case,
 allow mDNS reflection between the trusted control VLAN and IoT VLAN, or add a future reviewed
-manual bridge address; do not open broad inter-VLAN access or public router ports.
+manual bridge address (`./install.sh connect-hue --bridge http://PRIVATE-IP` for Hue); do not open
+broad inter-VLAN access or public router ports.
 
 For real deployments, the Pi should use Ethernet if possible. The agent still binds only to the
 trusted LAN chosen during setup and should never be router-port-forwarded.

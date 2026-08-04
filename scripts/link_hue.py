@@ -8,6 +8,7 @@ configuration.  It is deliberately never printed, returned, or logged.
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import os
 import re
@@ -82,6 +83,32 @@ def create_application_key(bridge_url: str) -> str | None:
     return None
 
 
+def validate_bridge_url(value: str) -> str | None:
+    """Accept only a fixed private IPv4/IPv6 local bridge origin."""
+    parsed = urlparse(value)
+    if (
+        parsed.scheme != "http"
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.path not in {"", "/"}
+        or parsed.query
+        or parsed.fragment
+    ):
+        return None
+    try:
+        address = ipaddress.ip_address(parsed.hostname)
+    except ValueError:
+        return None
+    if not address.is_private:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    return f"http://{parsed.hostname}{f':{port}' if port else ''}"
+
+
 def update_env(path: Path, bridge_url: str, application_key: str) -> None:
     original = path.read_text(encoding="utf-8") if path.exists() else ""
     values = {
@@ -121,17 +148,15 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
-    bridge = arguments.bridge or discover_hue_bridge()
+    discovered = arguments.bridge or discover_hue_bridge()
+    bridge = validate_bridge_url(discovered) if discovered else None
     if bridge is None:
         print(
-            "No Hue bridge was found by local discovery. Retry while the bridge is online.",
+            "No valid private-IP Hue bridge was found by local discovery. "
+            "Retry while it is online.",
             file=sys.stderr,
         )
         return 1
-    parsed = urlparse(bridge)
-    if parsed.scheme != "http" or not parsed.hostname or parsed.path not in {"", "/"}:
-        print("The Hue bridge address is invalid.", file=sys.stderr)
-        return 2
     print(f"Found Philips Hue Bridge at {bridge}.")
     input("Press the round button on that bridge now, then press Enter here: ")
     deadline = time.monotonic() + arguments.wait_seconds
