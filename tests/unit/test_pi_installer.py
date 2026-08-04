@@ -126,6 +126,8 @@ def test_pi_installer_check_is_non_mutating_and_runs_on_development_host() -> No
 
 def test_pi_compose_keeps_security_and_persistence_boundaries() -> None:
     compose = (REPOSITORY / "deploy/raspberry-pi/compose.yaml").read_text(encoding="utf-8")
+    assert "context: ." in compose
+    assert "context: ../.." not in compose
     assert "127.0.0.1" in compose
     assert "read_only: true" in compose
     assert "no-new-privileges:true" in compose
