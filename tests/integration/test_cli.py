@@ -97,6 +97,10 @@ def test_cli_setup_and_error_paths(cli_environment: Path) -> None:
     setup = runner.invoke(app, ["setup", "--root-name", "Owner"])
     assert setup.exit_code == 0
     assert "Root bearer token (shown once)" in setup.output
+    browser_token = runner.invoke(app, ["access", "browser-token", "--ttl-hours", "1"])
+    assert browser_token.exit_code == 0, browser_token.output
+    assert "Browser token (shown once" in browser_token.output
+    assert "Expires:" in browser_token.output
     duplicate = runner.invoke(app, ["setup", "--root-name", "Other"])
     assert duplicate.exit_code == 1
     idempotent = runner.invoke(app, ["setup", "--root-name", "Other", "--if-needed"])
@@ -191,4 +195,4 @@ def test_cli_serve_uses_validated_local_settings(
 def test_main_module_exports_fastapi_app() -> None:
     from household_agent.main import app as fastapi_app
 
-    assert fastapi_app.title == "Household Agent"
+    assert fastapi_app.title == "HomeAgent"

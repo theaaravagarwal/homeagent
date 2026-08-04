@@ -1,6 +1,6 @@
-# Household Agent
+# HomeAgent
 
-Household Agent is a backend-first, local-first family assistant. It combines a deterministic
+HomeAgent is a backend-first, local-first family assistant. It combines a deterministic
 household authority layer, a realistic simulated smart home, scoped personal-service simulators,
 typed tools, local model routing, automatic speaker-identity evidence, exact confirmations, and
 hash-chained auditing.
@@ -9,9 +9,10 @@ The core rule is simple: a model may propose an action, but only deterministic c
 authorize, confirm, and execute it. The backend starts and controls the simulated home without
 Home Assistant, Ollama, cloud credentials, a microphone, or physical devices.
 
-This is a development backend, not a production-secure appliance. No production frontend is
-included yet; the intended first UI slice is documented in
-[docs/FRONTEND_HANDOFF.md](docs/FRONTEND_HANDOFF.md).
+This is a development backend, not a production-secure appliance. It includes a lightweight,
+same-origin **HomeAgent Console** at `/`: chat, device state, confirmations, and integration
+health without React, a build step, or a separate service. It is an early-adopter console rather
+than the future polished onboarding/mobile UI.
 
 ## Quick start
 
@@ -23,10 +24,21 @@ uv run household-agent test-scenario all
 uv run household-agent serve
 ```
 
-The API binds to `127.0.0.1:8787` by default. OpenAPI is at
-`http://127.0.0.1:8787/docs`. Demo CLI impersonation is available only in demo mode and is
+The API binds to `127.0.0.1:8787` by default. The console is at `http://127.0.0.1:8787/`; OpenAPI
+is at `http://127.0.0.1:8787/docs`. Demo CLI impersonation is available only in demo mode and is
 explicitly marked as such. `demo seed` prints bearer tokens once; the database stores only their
 SHA-256 digests.
+
+On an installed Pi, issue a short-lived browser token only from the Pi's SSH shell and paste it
+into the console:
+
+```bash
+cd ~/homeagent
+./install.sh browser-token
+```
+
+The token is held in the browser tab's memory only—not in a cookie, URL, or browser storage. This
+local recovery command requires Pi operating-system administrator access and is not an HTTP route.
 
 To expose a development instance to a trusted local network, explicitly opt in with
 `HOUSEHOLD_AGENT_BIND_HOST=0.0.0.0` and `HOUSEHOLD_AGENT_ALLOW_LAN_BIND=true`. This does not add

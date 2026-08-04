@@ -7,15 +7,17 @@ import time
 from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 import structlog
 from fastapi import Depends, FastAPI, Header, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text
+from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from household_agent import __version__
@@ -76,6 +78,7 @@ from household_agent.security.sandbox import local_sandbox_capability
 from household_agent.voice.interfaces import AudioSample
 
 logger = structlog.get_logger()
+CONSOLE_DIRECTORY = Path(__file__).resolve().parent / "static"
 
 
 class ConfirmationDecisionBody(BaseModel):
@@ -144,10 +147,18 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
         await services.close()
 
     app = FastAPI(
-        title="Household Agent",
+        title="HomeAgent",
         version=__version__,
         description="Local-first household authority and agent orchestration backend",
         lifespan=lifespan,
+    )
+    # This is intentionally a same-origin, dependency-free console. It has no alternate
+    # execution channel: browser requests use the exact same authenticated API as every
+    # other client. Browser credentials remain in JavaScript memory only.
+    app.mount(
+        "/assets",
+        StaticFiles(directory=CONSOLE_DIRECTORY),
+        name="homeagent-assets",
     )
     app.add_middleware(RequestBodyLimitMiddleware, max_bytes=configured.request_limit_bytes)
     app.state.container = services
@@ -273,6 +284,16 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
     @app.get("/health", tags=["diagnostics"])
     async def health() -> dict[str, Any]:
         return {"status": "ok", "version": __version__}
+
+    @app.get("/", response_class=FileResponse, include_in_schema=False)
+    async def console() -> FileResponse:
+        """Serve the local HomeAgent console without a separate frontend runtime."""
+
+        return FileResponse(
+            CONSOLE_DIRECTORY / "index.html",
+            media_type="text/html",
+            headers={"cache-control": "no-store"},
+        )
 
     @app.get("/ready", tags=["diagnostics"])
     async def ready() -> Any:

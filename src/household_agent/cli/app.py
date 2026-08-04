@@ -22,7 +22,7 @@ from household_agent.errors import ErrorCode, HouseholdError
 from household_agent.hardware.probe import detect_host
 from household_agent.identity.service import ActorContext
 from household_agent.persistence.backup import BackupError
-from household_agent.persistence.database import ConfirmationRow, IntegrationRow
+from household_agent.persistence.database import ConfirmationRow, HouseholdRow, IntegrationRow
 from household_agent.simulation.scenarios import ScenarioRunner
 from household_agent.voice.interfaces import AudioSample
 
@@ -31,6 +31,7 @@ demo_app = typer.Typer(help="Demo data commands")
 devices_app = typer.Typer(help="Device commands")
 confirmations_app = typer.Typer(help="Confirmation commands")
 audit_app = typer.Typer(help="Audit commands")
+access_app = typer.Typer(help="Local administrator access commands")
 voice_app = typer.Typer(help="Voice readiness commands")
 hardware_app = typer.Typer(help="Hardware detection and installation readiness")
 database_app = typer.Typer(help="Encrypted local database backup and restore commands")
@@ -38,6 +39,7 @@ app.add_typer(demo_app, name="demo")
 app.add_typer(devices_app, name="devices")
 app.add_typer(confirmations_app, name="confirmations")
 app.add_typer(audit_app, name="audit")
+app.add_typer(access_app, name="access")
 app.add_typer(voice_app, name="voice")
 app.add_typer(hardware_app, name="hardware")
 app.add_typer(database_app, name="database")
@@ -108,6 +110,60 @@ def setup(
             _, _, token = await container.setup.create(household_name, root_name, root_slug)
             typer.echo(f"Created root account for {root_name}.")
             typer.echo(f"Root bearer token (shown once): {token}")
+        finally:
+            await container.close()
+
+    asyncio.run(run())
+
+
+@access_app.command("browser-token")
+def access_browser_token(
+    label: Annotated[
+        str, typer.Option("--label", help="Visible session label")
+    ] = "HomeAgent browser",
+    ttl_hours: Annotated[
+        int,
+        typer.Option("--ttl-hours", min=1, max=168, help="Token lifetime (1-168 hours)"),
+    ] = 24,
+) -> None:
+    """Issue a short-lived browser token from a local administrator shell.
+
+    This command intentionally has no network/API equivalent. Running it requires direct local
+    operating-system access to the appliance (normally ``docker compose exec`` over SSH), which
+    is already administrator-level authority. The printed secret is not written to the audit log.
+    """
+
+    async def run() -> None:
+        container = await _container()
+        try:
+            household_id = await container.identity.default_household_id()
+            async with container.database.session() as session:
+                household = await session.get(HouseholdRow, str(household_id))
+            if household is None or household.root_user_id is None:
+                typer.echo("HomeAgent has no configured household root.", err=True)
+                raise typer.Exit(1)
+            issued = await container.identity.issue_token(
+                household_id,
+                UUID(household.root_user_id),
+                label=label,
+                scopes=["api:*", "token:manage"],
+                ttl_seconds=ttl_hours * 3600,
+                trusted_device=False,
+                source="local_browser_console",
+            )
+            await container.audit.append(
+                household_id,
+                AuditEventType.CONFIG_CHANGED,
+                actor_user_id=UUID(household.root_user_id),
+                detail={
+                    "category": "browser_access_token_issued_locally",
+                    "session_id": str(issued.session_id),
+                    "expires_at": issued.expires_at.isoformat(),
+                },
+            )
+            typer.echo("Browser token (shown once; paste it into the HomeAgent console):")
+            typer.echo(issued.token)
+            typer.echo(f"Expires: {issued.expires_at.isoformat()}")
         finally:
             await container.close()
 

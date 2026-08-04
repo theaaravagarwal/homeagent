@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#10261f" />
+    <title>HomeAgent</title>
+    <link rel="stylesheet" href="/assets/homeagent.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="HomeAgent home"><span class="brand-mark">H</span><span>HomeAgent</span></a>
+        <div class="connection" id="connection-status" aria-live="polite"><span class="dot"></span><span>Checking local service…</span></div>
+        <button class="quiet-button" id="disconnect" type="button" hidden>Disconnect</button>
+      </header>
+
+      <section class="welcome" id="access-panel">
+        <div>
+          <p class="section-label">Local household control</p>
+          <h1>One place to ask, check, and manage.</h1>
+          <p class="lead">HomeAgent runs on your home network. Sign in with a short-lived local browser token; it stays in this tab only and is never saved by the browser.</p>
+        </div>
+        <form class="access-form" id="access-form">
+          <label for="access-token">Local browser token</label>
+          <div class="token-row">
+            <input id="access-token" name="access-token" type="password" autocomplete="off" spellcheck="false" placeholder="Paste token from the Pi" required />
+            <button class="primary-button" type="submit">Open HomeAgent</button>
+          </div>
+          <p class="field-note">On the Pi: <code>./install.sh browser-token</code></p>
+          <p class="form-message" id="access-message" role="alert"></p>
+        </form>
+      </section>
+
+      <section class="console" id="console" hidden>
+        <aside class="sidebar" aria-label="HomeAgent sections">
+          <div class="household-name" id="household-name">Your household</div>
+          <nav class="navigation">
+            <a class="nav-link active" href="#ask">Ask HomeAgent</a>
+            <a class="nav-link" href="#home">Home now</a>
+            <a class="nav-link" href="#approvals">Approvals <span class="count" id="pending-count" hidden>0</span></a>
+            <a class="nav-link" href="#connections">Connections</a>
+          </nav>
+          <p class="side-note">Models can suggest. HomeAgent’s policy engine checks every action before anything changes.</p>
+        </aside>
+
+        <div class="workspace">
+          <section class="workspace-section ask-section" id="ask">
+            <div class="section-heading"><div><p class="section-label">Ask HomeAgent</p><h2>What would you like to do?</h2></div><span class="processing-badge" id="processing-badge">Local policy active</span></div>
+            <div class="chat-log" id="chat-log" aria-live="polite" aria-label="Conversation">
+              <article class="message agent"><p>Try “turn on the kitchen lights,” “what lights are on?”, or “set my office blinds to 40 percent.”</p></article>
+            </div>
+            <form class="chat-form" id="chat-form">
+              <label class="sr-only" for="chat-text">Message HomeAgent</label>
+              <textarea id="chat-text" rows="2" maxlength="8192" placeholder="Ask HomeAgent to do something at home…" required></textarea>
+              <button class="primary-button" id="send-button" type="submit">Send <span aria-hidden="true">↵</span></button>
+            </form>
+            <div class="suggestions" aria-label="Suggested requests">
+              <button type="button" data-prompt="What lights are on?">What lights are on?</button>
+              <button type="button" data-prompt="Turn on the kitchen lights">Turn on kitchen lights</button>
+              <button type="button" data-prompt="Set my bedroom lights to 30 percent">Set bedroom lights to 30%</button>
+            </div>
+          </section>
+
+          <section class="workspace-section" id="home">
+            <div class="section-heading"><div><p class="section-label">Home now</p><h2>Devices and rooms</h2></div><button class="quiet-button" id="refresh-home" type="button">Refresh</button></div>
+            <div class="summary-strip" id="home-summary" aria-live="polite"><span class="skeleton wide"></span><span class="skeleton"></span><span class="skeleton"></span></div>
+            <div class="device-list" id="device-list" aria-live="polite"></div>
+          </section>
+
+          <section class="workspace-section" id="approvals">
+            <div class="section-heading"><div><p class="section-label">Approvals</p><h2>Requests waiting for a person</h2></div><button class="quiet-button" id="refresh-confirmations" type="button">Refresh</button></div>
+            <div class="empty-state" id="confirmation-empty"><strong>Nothing needs approval.</strong><span>When HomeAgent needs an exact approval, it will show up here.</span></div>
+            <div class="approval-list" id="approval-list"></div>
+          </section>
+
+          <section class="workspace-section" id="connections">
+            <div class="section-heading"><div><p class="section-label">Connections</p><h2>What is connected</h2></div><button class="quiet-button" id="refresh-connections" type="button">Refresh</button></div>
+            <div class="connection-grid" id="connection-grid"></div>
+            <p class="footnote">A connection marked unavailable is not silently replaced by a cloud service. HomeAgent continues to handle deterministic local controls.</p>
+          </section>
+        </div>
+      </section>
+    </main>
+    <template id="message-template"><article class="message"><p></p><small></small></article></template>
+    <script src="/assets/homeagent.js" defer></script>
+  </body>
+</html>

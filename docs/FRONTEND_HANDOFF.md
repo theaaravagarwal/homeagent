@@ -1,4 +1,20 @@
-# Frontend Handoff
+# HomeAgent Console and Future Frontend Handoff
+
+## Implemented first console
+
+The backend now serves a lightweight, same-origin HomeAgent Console at `/`. It deliberately uses
+plain HTML/CSS/JavaScript so it can run inside the existing Pi container without Node, React, a
+second container, or a build process. It provides:
+
+1. In-memory-only bearer-token access (no local storage, cookie, query parameter, or token logs).
+2. Policy-routed chat through `POST /api/v1/agent/requests`.
+3. Read-only room/device state, pending exact-action confirmation review/approval/rejection, and
+   model/integration health.
+4. Clear local-processing wording; it never claims unavailable integrations are working.
+
+On an installed Pi, `./install.sh browser-token` issues a short-lived root browser token from the
+local SSH/Docker administrator context. It intentionally is not a public API recovery path and is
+not a replacement for the future passkey/session-cookie ceremony.
 
 Nothing fundamental prevents frontend work. The backend already exposes typed OpenAPI operations
 for setup, users, sessions, safety rules, grants, rooms/devices, agent requests, confirmations,

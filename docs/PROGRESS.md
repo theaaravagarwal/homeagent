@@ -3,7 +3,17 @@
 ## Status
 
 The first complete backend pass is implemented. It is vertically usable through FastAPI, CLI,
-typed tool invocation, local simulations, and Scenarios A–H. It contains no production frontend.
+typed tool invocation, local simulations, Scenarios A–H, and a lightweight same-origin HomeAgent
+Console. It does not contain a production mobile/onboarding frontend.
+
+## 2026-08-04 — HomeAgent browser console
+
+- Added the lightweight HomeAgent Console at `/` for local chat, device/room state, pending
+  confirmations, and model/integration health; it has no separate runtime or frontend framework.
+- Browser credentials remain only in tab memory. A short-lived token can be issued exclusively
+  from the appliance's local SSH/Docker administrator context with `./install.sh browser-token`.
+- Renamed the user-facing product surface to **HomeAgent** while retaining `household-agent` as a
+  backwards-compatible package and CLI command; `homeagent` is now an alias.
 
 ## 2026-08-04 — Local bridge onboarding baseline
 

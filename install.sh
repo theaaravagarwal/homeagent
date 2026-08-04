@@ -94,6 +94,20 @@ run_home_assistant_setup() {
     'This does not modify Apple Home or Household Agent pairings.'
 }
 
+run_browser_token() {
+  if [[ "${EUID}" -ne 0 ]]; then
+    exec sudo -- "${REPO_DIR}/install.sh" browser-token
+  fi
+  if [[ ! -f "${ENV_FILE}" ]]; then
+    printf 'Install HomeAgent first with ./install.sh.\n' >&2
+    exit 1
+  fi
+  docker compose --project-directory "${REPO_DIR}" \
+    --env-file "${ENV_FILE}" \
+    -f "${COMPOSE_FILE}" \
+    exec -T household-agent homeagent access browser-token
+}
+
 if [[ "${1:-}" == "connect-hue" ]]; then
   run_hue_onboarding "$@"
   exit 0
@@ -106,6 +120,14 @@ if [[ "${1:-}" == "setup-home-assistant" ]]; then
   run_home_assistant_setup
   exit 0
 fi
+if [[ "${1:-}" == "browser-token" ]]; then
+  if [[ "${#original_args[@]}" -ne 1 ]]; then
+    printf 'browser-token does not accept additional options.\n' >&2
+    exit 2
+  fi
+  run_browser_token
+  exit 0
+fi
 if [[ "${1:-}" == "discover-devices" ]]; then
   if [[ "${#original_args[@]}" -ne 1 ]]; then
     printf 'discover-devices does not accept additional options.\n' >&2
@@ -116,13 +138,14 @@ fi
 
 usage() {
   printf '%s\n' \
-    'Usage: ./install.sh [--lan] [--non-interactive] | ./install.sh discover-devices | ./install.sh connect-hue | ./install.sh setup-home-assistant' \
+    'Usage: ./install.sh [--lan] [--non-interactive] | ./install.sh discover-devices | ./install.sh connect-hue | ./install.sh setup-home-assistant | ./install.sh browser-token' \
     '' \
     'With no options, guides you through a short interactive setup.' \
     '  --lan              Preselect trusted home-network access.' \
     '  --non-interactive  Use safe defaults/environment values without questions.' \
     '  connect-hue        Find a local Philips Hue Bridge and pair after its button is pressed.' \
     '  setup-home-assistant Install the separate local Home Assistant Container for vendor integrations.' \
+    '  browser-token       Print a short-lived HomeAgent browser-console token (requires local admin access).' \
     '  discover-devices   Safely list local HomeKit, Matter, Hue, and Lutron advertisements.' \
     '  --help             Show this help.'
 }

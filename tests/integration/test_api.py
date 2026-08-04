@@ -30,6 +30,12 @@ def auth(backend: SeededBackend, user: str) -> dict[str, str]:
 
 async def test_health_readiness_auth_and_home_api(backend: SeededBackend) -> None:
     async with client_for(backend) as client:
+        console = await client.get("/")
+        assert console.status_code == 200
+        assert "HomeAgent" in console.text
+        asset = await client.get("/assets/homeagent.js")
+        assert asset.status_code == 200
+        assert "localStorage" not in asset.text
         assert (await client.get("/health")).status_code == 200
         ready = await client.get("/ready")
         assert ready.status_code == 200 and ready.json()["status"] == "ready"
