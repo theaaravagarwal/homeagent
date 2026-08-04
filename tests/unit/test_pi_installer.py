@@ -44,6 +44,9 @@ def test_one_command_bootstrap_is_reviewable_and_root_setup_is_race_safe() -> No
     assert "installer_wizard.py" in content
     assert "--non-interactive" in content
     assert "HOMEAGENT_INSTALL_MODEL_PROVIDER" in content
+    assert "setup-home-assistant" in content
+    assert "ghcr.io/home-assistant/home-assistant:stable" in content
+    assert "home-assistant-config:/config" in content
 
 
 def test_guided_installer_writes_selected_safe_settings(tmp_path: Path) -> None:
