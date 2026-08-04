@@ -1,5 +1,5 @@
 from scripts.discover_home_network import avahi_records, discover, display_name
-from scripts.link_hue import validate_bridge_url
+from scripts.link_hue import discover_hue_bridge, validate_bridge_url
 
 
 def test_network_discovery_classifies_only_known_local_advertisements() -> None:
@@ -75,3 +75,15 @@ def test_discovery_normalizes_labels_and_deduplicates_matter_advertisements() ->
         ("Smart Bridge 2", "Lutron/HomeKit bridge"),
         ("fabric-a", "Matter accessory"),
     ]
+
+
+def test_hue_linker_recognizes_avahi_escaped_bridge_name(monkeypatch) -> None:
+    class Completed:
+        stdout = (
+            "=;wlan0;IPv4;Philips\\032Hue\\032HomeKit;_hap._tcp;local;"
+            'hue.local;10.0.0.2;8080;"md=BSB002"\n'
+        )
+
+    monkeypatch.setattr("scripts.link_hue.subprocess.run", lambda *_args, **_kwargs: Completed())
+
+    assert discover_hue_bridge() == "http://10.0.0.2"
