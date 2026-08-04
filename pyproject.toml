@@ -56,7 +56,6 @@ packages = ["src/household_agent"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "migrations" = "household_agent/migrations"
-"src/household_agent/api/static" = "household_agent/api/static"
 
 [tool.ruff]
 target-version = "py312"
