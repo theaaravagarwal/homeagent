@@ -27,7 +27,8 @@ filesystem path, SQL, Home Assistant token, OAuth token, alarm code, or executio
 - `orchestration`: deterministic intents, specialist selection, model normalization, execution.
 - `simulation`: persistent home, state events, faults, delays, exact idempotency, A–H scenarios.
 - `integrations`: Home Assistant, personal simulators, HTTP extensions, MCP review, OAuth baseline.
-- `voice` and `hardware`: hardware-neutral contracts and deterministic development providers.
+- `voice` and `hardware`: hardware-neutral contracts, privacy-safe host detection, and
+  deterministic development providers.
 - `audit` and `security`: redaction, encryption abstractions, consent, sandbox capability report.
 - `api` and `cli`: developer surfaces only; no production UI.
 
@@ -144,7 +145,19 @@ tokens only inside the connector and exposes normalized events to the calendar s
 
 ## Deployment and Pi baseline
 
-The same package has localhost, container, and Home Assistant app profiles. The base dependency set
+The same package has localhost, container, Raspberry Pi OS appliance-container, and Home Assistant
+app profiles. A standard-library preflight detects coarse Pi generation, architecture, memory,
+storage class, OS, systemd, Docker/Compose, and thermals without collecting stable host or network
+identifiers. At runtime, a positively identified Pi exposes real host readiness while other
+computers continue to report the simulated hardware provider.
+
+The first physical path is a reviewable systemd-managed Compose deployment, loopback-only by
+default with an explicit trusted-LAN opt-in. It starts with the simulator and fake model, preserves
+its named volume on service removal, and never silently installs Docker. A signed image,
+Supervisor-managed app, local HTTPS, atomic updates, storage migration, and recovery remain
+appliance work after physical validation.
+
+The base dependency set
 contains no ML framework, WebSocket client, or MCP runtime. SpeechBrain is isolated in the `voice`
 extra and the live Home Assistant transport in the `home-assistant` extra. Docker runs non-root,
 read-only, with dropped capabilities; systemd has basic hardening. The Home Assistant app skeleton

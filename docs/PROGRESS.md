@@ -50,6 +50,9 @@ typed tool invocation, local simulations, and Scenarios A–H. It contains no pr
   replay, rate limiting, restart persistence, migrations, and the audit chain.
 - Private GitHub repository and current CI evidence for quality, wheel, AMD64 build/startup health,
   and ARM64 QEMU build/startup health.
+- Privacy-safe Raspberry Pi generation/RAM/storage/OS/Docker/thermal auto-detection, runtime and CLI
+  diagnostics, a loopback-default Compose/systemd installer, headless installation guide, physical
+  acceptance checklist, sourced tiered parts list, and frontend handoff contract.
 
 ## Partial baselines (honestly not production-complete)
 
@@ -66,8 +69,10 @@ typed tool invocation, local simulations, and Scenarios A–H. It contains no pr
 - The WebAuthn server path is implemented and integration-tested, and an actual headless Chromium
   ceremony passes with a virtual user-verified authenticator. Physical platform-authenticator,
   attestation-policy, device-sync, and recovery behavior remain deferred.
-- Docker/systemd/Home Assistant app files are baselines, not published appliance images. ARM64 is
-  build- and startup-proven under QEMU in CI, not runtime- or performance-proven on a Pi.
+- Docker/systemd/Home Assistant app files are baselines, not published appliance images. The Pi
+  installer is syntactically/unit tested and non-mutating preflight runs locally; actual install,
+  thermals, NVMe, audio, power-loss, and performance remain unproven on a Pi. ARM64 is build- and
+  startup-proven under QEMU in CI, not runtime- or performance-proven on a Pi.
 - Resource use was measured on WSL2 x86_64, not ARM hardware.
 
 ## Deferred production work
@@ -84,11 +89,12 @@ flows; public deployment; multi-home/high availability.
   real-Chromium WebAuthn, pinned Home Assistant protocol verification, AMD64 image build plus real
   `/health` startup smoke, and QEMU/Buildx ARM64 construction all passed. A subsequent final gate
   also starts the ARM64 image under QEMU; this is boot evidence, not Pi performance evidence.
-- Local formatting/lint/type results: 142 files formatted; Ruff clean; strict mypy clean across 83
-  source files.
-- Final local tests: 243 passed with one upstream warning in 53.10 seconds; the clean CI run passed
-  the same 243 tests in 97.44 seconds. Branch-aware total coverage is 89.66%, above the configured
-  85% gate. Policy is 98%, privacy routing 95%, confirmation
+- Current local formatting/lint/type results: 148 files unchanged after formatting; Ruff clean;
+  strict mypy clean across 84 source files.
+- Current local tests: 254 passed with one upstream warning in 30.07 seconds. The last coverage run
+  passed 252 tests in 46.08 seconds with branch-aware total coverage of 89.56%, above the
+  configured 85% gate. The last clean remote CI run predates this Pi pass and passed its then-current
+  243 tests. Policy is 98%, privacy routing 95%, confirmation
   and closed registry paths are fully covered/skipped as complete, generic closed-schema validation
   is 99%, Google Calendar is 95%, passkey ceremony logic is 93%, custom-integration lifecycle is
   95%, and the Home Assistant REST/WebSocket adapters are 92%/94%.
@@ -98,12 +104,19 @@ flows; public deployment; multi-home/high availability.
   packaged `doctor` reported database/simulator/fake-model readiness without voice or HA extras.
 - `scripts/verify_backend.py`: Scenarios A-H all passed; audit chain valid with 49 events; simulator
   and fake model ready.
+- `scripts/install_pi.sh --check`: passed without mutation on the x86-64 development host and
+  correctly reported `development_host`; both installer scripts pass `bash -n`. Synthetic Pi 5/8
+  GB, Pi 4/4 GB, Pi 3/1 GB ARM64, and old/32-bit profiles pass unit tests. The first observed board
+  reports a Pi 3-class ARM64 host with 905 MiB usable RAM and 11 GB free microSD space; physical
+  installation and runtime measurement remain unrun.
 - Maximum bounded isolated soak (`--requests 200 --concurrency 20`): passed in 4.00 seconds,
   including restart, concurrency, exact idempotency, confirmation replay rejection, rate-limit
   bound, migration readiness, and a valid 1,225-event temporary audit chain.
 - Live server: loopback and `http://10.0.0.65:8787/health` returned HTTP 200; OpenAPI has 55 paths,
   including six passkey paths; the localhost diagnostic returned HTTP 200. The browser CLI required
   by the optional verification skill is not installed, so Playwright Chromium was used instead.
+- Current isolated live check on port 8790 returned HTTP 200 from `/health`; OpenAPI again reported
+  55 paths. The server shut down cleanly.
 - Isolated Playwright Chromium 151 WebAuthn proof with a CDP virtual authenticator: diagnostic page
   rendered meaningful content with zero console errors; user-verified registration, exact-action
   assertion, lock execution, credential persistence, and audit-chain verification all passed.

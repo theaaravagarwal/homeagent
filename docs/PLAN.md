@@ -99,6 +99,17 @@ or microphone arrives. Current checklist:
 - [x] Complete live pinned Home Assistant container verification with disposable in-memory
   onboarding credentials, mapped REST services, WebSocket subscription, and reconnect.
 - [x] Run the updated AMD64 container startup-health workflow after the final push.
+- [x] Define the first physical deployment as Raspberry Pi OS Lite 64-bit plus a hardened Compose
+  service, while keeping the Home Assistant OS app path distinct.
+- [x] Add dependency-free Pi/host auto-detection, runtime diagnostics, CLI output, and synthetic
+  Pi 5/Pi 4/unsupported-host tests without collecting stable device/network identifiers.
+- [x] Add a non-mutating preflight and explicit systemd installer with loopback default, LAN opt-in,
+  honest Docker prerequisites, persistent data, and reversible service removal.
+- [x] Add a resumable one-command bootstrap that installs signed-repository Docker packages,
+  initializes the root on loopback before optional LAN exposure, and accepts a constrained 64-bit
+  Pi 3/1 GB experimental control-plane profile.
+- [x] Document headless installation, operations, physical acceptance measurements, frontend
+  handoff, and a tiered sourced parts list with non-affiliate Amazon search links.
 
 ## Dependencies
 
@@ -152,7 +163,9 @@ confirmation, privacy routing, and tool validation.
 - Production web/mobile UI and consumer passkey/trusted-phone interaction design.
 - Live microphone capture, wake-word/STT/TTS engines, satellite enrollment, and real-household
   speaker calibration/measurement on ARM.
-- Published Raspberry Pi/Home Assistant images and hardware-specific tuning.
+- Published Raspberry Pi/Home Assistant images, NVMe data migration, local HTTPS, atomic update/
+  rollback, recovery, and hardware-specific tuning. The Raspberry Pi OS preflight/installer
+  baseline is implemented but has not run on physical hardware.
 - Physical Matter, HomeKit, Bluetooth, Thread, lock, garage, and alarm commissioning.
 - Real Google consent credentials and Gmail/Microsoft/other personal integrations; the bounded
   Google Calendar read adapter is implemented and mocked without credentials.

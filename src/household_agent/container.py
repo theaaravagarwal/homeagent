@@ -9,7 +9,7 @@ from household_agent.audit.service import AuditService
 from household_agent.config import Settings
 from household_agent.domain.enums import AuditEventType, PrivacyClass
 from household_agent.domain.schemas import ModelEndpoint
-from household_agent.hardware.onboarding import FakeSatelliteRegistry, SimulatedHardwareProvider
+from household_agent.hardware.onboarding import FakeSatelliteRegistry, hardware_provider_for_host
 from household_agent.identity.service import IdentityService
 from household_agent.identity.setup import HouseholdSetupService
 from household_agent.integrations.calendar import (
@@ -175,7 +175,7 @@ class Container:
             self.calendar = SimulatorCalendarProvider(self.database)
         self.personal = PersonalIntegrationService(self.database, self.calendar)
         self.consent = ConsentService(self.database)
-        self.hardware = SimulatedHardwareProvider()
+        self.hardware = hardware_provider_for_host()
         self.satellites = FakeSatelliteRegistry()
         self.model = model or self._model_provider(settings)
         self.model_endpoint = ModelEndpoint(

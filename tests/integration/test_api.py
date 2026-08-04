@@ -34,6 +34,7 @@ async def test_health_readiness_auth_and_home_api(backend: SeededBackend) -> Non
         ready = await client.get("/ready")
         assert ready.status_code == 200 and ready.json()["status"] == "ready"
         assert (await client.get("/version")).json()["version"] == "0.1.0"
+        assert (await client.get("/api/v1/setup/status")).json() == {"initialized": True}
         assert (await client.get("/api/v1/rooms")).status_code == 401
         rooms = await client.get("/api/v1/rooms", headers=auth(backend, "aarav"))
         devices = await client.get("/api/v1/devices", headers=auth(backend, "aarav"))

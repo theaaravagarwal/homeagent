@@ -6,6 +6,8 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from household_agent.hardware.probe import HardwareReport, detect_host
+
 
 class HardwareKind(StrEnum):
     RASPBERRY_PI = "raspberry_pi"
@@ -53,14 +55,50 @@ class HardwareProvider(Protocol):
 
 
 class SimulatedHardwareProvider:
+    def __init__(self, host_report: HardwareReport | None = None) -> None:
+        self.host_report = host_report
+
     async def health(self) -> HardwareCapability:
+        diagnostics: dict[str, Any] = {"physical_radios": False, "microphone": False}
+        if self.host_report is not None:
+            diagnostics["host"] = self.host_report.to_dict()
         return HardwareCapability(
             kind=HardwareKind.RASPBERRY_PI,
             status=HardwareStatus.SIMULATED,
             provider="development-computer",
             capabilities={"control_plane", "sqlite", "simulated_home", "fake_voice"},
-            diagnostics={"physical_radios": False, "microphone": False},
+            diagnostics=diagnostics,
         )
+
+
+class RaspberryPiHardwareProvider:
+    """Expose auto-detected Pi capabilities without pretending radios are commissioned."""
+
+    def __init__(self, report: HardwareReport) -> None:
+        if not report.is_raspberry_pi:
+            raise ValueError("RaspberryPiHardwareProvider requires a Raspberry Pi report")
+        self.report = report
+
+    async def health(self) -> HardwareCapability:
+        status = (
+            HardwareStatus.READY if self.report.installer_supported else HardwareStatus.UNAVAILABLE
+        )
+        return HardwareCapability(
+            kind=HardwareKind.RASPBERRY_PI,
+            status=status,
+            provider="host-auto-detection",
+            capabilities=set(self.report.capabilities),
+            diagnostics={"host": self.report.to_dict()},
+        )
+
+
+def hardware_provider_for_host() -> HardwareProvider:
+    """Select real Pi diagnostics only when the host positively identifies as a Pi."""
+
+    report = detect_host()
+    if report.is_raspberry_pi:
+        return RaspberryPiHardwareProvider(report)
+    return SimulatedHardwareProvider(report)
 
 
 class OnboardingPlanner:

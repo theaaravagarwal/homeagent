@@ -23,6 +23,13 @@ class HouseholdSetupService:
     def __init__(self, database: Database) -> None:
         self.database = database
 
+    async def is_initialized(self) -> bool:
+        """Return only whether the one-household bootstrap has completed."""
+
+        async with self.database.session() as session:
+            count = await session.scalar(select(func.count()).select_from(HouseholdRow))
+        return bool(count)
+
     async def create(
         self,
         household_name: str,
