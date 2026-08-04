@@ -139,6 +139,10 @@
     finally { button.disabled = false; }
   });
   document.querySelectorAll("[data-prompt]").forEach((button) => button.addEventListener("click", () => { $("chat-text").value = button.dataset.prompt; $("chat-text").focus(); }));
+  document.querySelectorAll(".nav-link").forEach((link) => link.addEventListener("click", () => {
+    document.querySelectorAll(".nav-link").forEach((item) => item.classList.remove("active"));
+    link.classList.add("active");
+  }));
   $("refresh-home").addEventListener("click", () => refreshHome().catch((error) => addMessage(error.message, "error")));
   $("refresh-confirmations").addEventListener("click", () => refreshConfirmations().catch((error) => addMessage(error.message, "error")));
   $("refresh-connections").addEventListener("click", () => refreshConnections().catch((error) => addMessage(error.message, "error")));

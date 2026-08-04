@@ -46,6 +46,22 @@ async def test_calendar_email_orders_and_chore_simulators(backend: SeededBackend
     assert row is not None and row.completed
 
 
+async def test_local_time_and_capability_questions_do_not_need_a_model(
+    backend: SeededBackend,
+) -> None:
+    actor = await backend.container.identity.demo_actor("aarav")
+    time_answer = await backend.container.orchestrator.handle(
+        AgentRequest(text="What time is it?"), actor
+    )
+    assert time_answer.processed_by == "deterministic"
+    assert time_answer.message.startswith("It's ")
+    help_answer = await backend.container.orchestrator.handle(
+        AgentRequest(text="What can you even do?"), actor
+    )
+    assert help_answer.processed_by == "deterministic"
+    assert "local Ollama model" in help_answer.message
+
+
 async def test_calendar_search_propose_and_confirm_create(backend: SeededBackend) -> None:
     search = await invoke(backend, "aarav", "calendar.search", {"query": "worksheet"})
     assert search["events"][0]["title"] == "Math tutoring"
