@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import runpy
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 INSTALLER = REPOSITORY / "scripts" / "install_pi.sh"
@@ -81,6 +83,34 @@ def test_guided_installer_can_preselect_lan_without_access_question(tmp_path: Pa
 
     assert choices["lan_enabled"] is True
     assert "How should devices" not in completed.stdout
+
+
+def test_ollama_discovery_lists_only_valid_private_servers() -> None:
+    wizard = runpy.run_path(str(WIZARD), run_name="installer_wizard_test")
+    discover = wizard["discover_ollama_servers"]
+    requested: list[str] = []
+
+    def fake_fetcher(url: str) -> list[str] | None:
+        requested.append(url)
+        return ["qwen3:8b"] if url == "http://10.0.0.65:11434" else None
+
+    discovered = discover(
+        "http://10.0.0.65:11434",
+        candidate_ips=["10.0.0.65", "10.0.0.75", "8.8.8.8", "not-an-ip"],
+        fetcher=fake_fetcher,
+    )
+
+    assert discovered == [("http://10.0.0.65:11434", ["qwen3:8b"])]
+    assert "http://8.8.8.8:11434" not in requested
+
+
+def test_ollama_manual_entry_asks_for_ip_not_full_url() -> None:
+    wizard = runpy.run_path(str(WIZARD), run_name="installer_wizard_test")
+    with patch("builtins.input", return_value="10.0.0.65") as prompt:
+        value = wizard["prompt_ollama_computer"]("http://10.0.0.20:11434")
+
+    assert prompt.call_args.args[0].startswith("Ollama computer IP")
+    assert value == "http://10.0.0.65:11434"
 
 
 def test_pi_installer_check_is_non_mutating_and_runs_on_development_host() -> None:

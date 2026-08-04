@@ -4,13 +4,16 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import ipaddress
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -67,36 +70,130 @@ def normalize_ollama_url(value: str) -> str:
     return f"http://{parsed.hostname}:{port}"
 
 
-def prompt_ollama_url(default: str) -> str:
+def prompt_ollama_computer(default_url: str) -> str:
+    default_ip = urlparse(default_url).hostname or ""
+    placeholder = default_ip or "192.168.1.20"
     while True:
-        raw = input(f"Ollama address [{default or 'http://192.168.1.20:11434'}]: ").strip()
+        raw = input(f"Ollama computer IP [{placeholder}]: ").strip()
+        if raw.startswith("http://"):
+            try:
+                return normalize_ollama_url(raw)
+            except ValueError as error:
+                print(error)
+                continue
+        value = raw or default_ip
         try:
-            return normalize_ollama_url(raw or default)
-        except ValueError as error:
-            print(error)
+            address = ipaddress.ip_address(value)
+        except ValueError:
+            print("Enter the computer's numeric IP address, such as 192.168.1.20.")
+            continue
+        if not (address.is_private or address.is_loopback):
+            print("The Ollama computer must use a private home-network address.")
+            continue
+        return f"http://{address}:11434"
 
 
-def fetch_models(base_url: str) -> list[str]:
+def fetch_models(base_url: str, *, timeout: float = 3) -> list[str] | None:
     request = urllib.request.Request(f"{base_url}/api/tags", method="GET")  # noqa: S310
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with urllib.request.urlopen(request, timeout=3) as response:  # noqa: S310
+        with opener.open(request, timeout=timeout) as response:
             payload = response.read(256_001)
     except (OSError, TimeoutError, urllib.error.URLError):
-        return []
+        return None
     if len(payload) > 256_000:
-        return []
+        return None
     try:
         decoded = json.loads(payload)
     except (json.JSONDecodeError, UnicodeDecodeError):
-        return []
+        return None
     if not isinstance(decoded, dict) or not isinstance(decoded.get("models"), list):
-        return []
+        return None
     names = []
     for model in decoded["models"][:100]:
         name = model.get("name") if isinstance(model, dict) else None
         if isinstance(name, str) and MODEL_PATTERN.fullmatch(name):
             names.append(name)
     return names
+
+
+def local_candidate_ips(suggested_url: str, *, limit: int = 256) -> list[str]:
+    candidates: list[str] = []
+    suggested_ip = urlparse(suggested_url).hostname
+    if suggested_ip:
+        try:
+            if ipaddress.ip_address(suggested_ip).is_private:
+                candidates.append(suggested_ip)
+        except ValueError:
+            pass
+    try:
+        completed = subprocess.run(
+            ["ip", "-json", "-4", "route", "show", "scope", "link"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        routes = json.loads(completed.stdout) if completed.returncode == 0 else []
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+        routes = []
+    for route in routes if isinstance(routes, list) else []:
+        if not isinstance(route, dict):
+            continue
+        destination = route.get("dst")
+        preferred_source = route.get("prefsrc")
+        try:
+            network = ipaddress.ip_network(str(destination), strict=False)
+            source = ipaddress.ip_address(str(preferred_source))
+        except ValueError:
+            continue
+        if (
+            network.version != 4
+            or not network.is_private
+            or source.version != 4
+            or source not in network
+        ):
+            continue
+        if network.num_addresses > limit:
+            network = ipaddress.ip_network(f"{source}/24", strict=False)
+        for address in network.hosts():
+            value = str(address)
+            if value != str(source) and value not in candidates:
+                candidates.append(value)
+            if len(candidates) >= limit:
+                return candidates
+    return candidates
+
+
+ModelFetcher = Callable[[str], list[str] | None]
+
+
+def discover_ollama_servers(
+    suggested_url: str,
+    *,
+    candidate_ips: list[str] | None = None,
+    fetcher: ModelFetcher | None = None,
+) -> list[tuple[str, list[str]]]:
+    candidates = candidate_ips if candidate_ips is not None else local_candidate_ips(suggested_url)
+    bounded = list(dict.fromkeys(candidates))[:256]
+    probe = fetcher or (lambda url: fetch_models(url, timeout=0.4))
+
+    def inspect(ip: str) -> tuple[str, list[str]] | None:
+        try:
+            address = ipaddress.ip_address(ip)
+        except ValueError:
+            return None
+        if not address.is_private:
+            return None
+        url = f"http://{address}:11434"
+        models = probe(url)
+        return (url, models) if models is not None else None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=48) as pool:
+        discovered = [result for result in pool.map(inspect, bounded) if result is not None]
+    return sorted(
+        discovered, key=lambda item: ipaddress.ip_address(urlparse(item[0]).hostname or "")
+    )
 
 
 def select_model(models: list[str]) -> str:
@@ -110,26 +207,46 @@ def select_model(models: list[str]) -> str:
     return models[choose("Which installed model should answer requests?", models, default)] - 1
 
 
+def selected_ollama(url: str, models: list[str] | None = None) -> tuple[str, str, str, bool]:
+    available = fetch_models(url) if models is None else models
+    if available is not None:
+        print(f"Connected to Ollama at {url}.")
+        return "ollama", select_model(available), url, not url.startswith("http://127.0.0.1:")
+    print(f"Ollama is not reachable at {url}; the address will be saved for later.")
+    return "ollama", select_model([]), url, not url.startswith("http://127.0.0.1:")
+
+
 def configure_ollama(suggested_url: str) -> tuple[str, str, str, bool]:
-    url = prompt_ollama_url(suggested_url)
     while True:
-        models = fetch_models(url)
-        if models:
-            print(f"Connected to Ollama at {url}.")
-            return "ollama", select_model(models), url, not url.startswith("http://127.0.0.1:")
-        decision = choose(
-            f"Ollama is not reachable at {url}. Installation can still continue.",
-            [
-                "Save this address and continue",
-                "Enter a different address",
-                "Set up AI later",
-            ],
-            1,
-        )
-        if decision == 1:
-            return "ollama", select_model([]), url, not url.startswith("http://127.0.0.1:")
-        if decision == 2:
-            url = prompt_ollama_url(url)
+        print("\nSearching this home network for Ollama (port 11434 only)...")
+        servers = discover_ollama_servers(suggested_url)
+        if servers:
+            labels = []
+            for url, models in servers:
+                model_summary = ", ".join(models) if models else "no models installed"
+                labels.append(f"{urlparse(url).hostname} — {model_summary}")
+            labels.extend(["Enter another computer IP", "Scan again", "Set up AI later"])
+            decision = choose("Select an Ollama computer", labels, 1)
+            if decision <= len(servers):
+                url, models = servers[decision - 1]
+                return selected_ollama(url, models)
+            if decision == len(servers) + 1:
+                return selected_ollama(prompt_ollama_computer(suggested_url))
+            if decision == len(servers) + 2:
+                continue
+            return "fake", "qwen3:8b", "http://127.0.0.1:11434", False
+        suggested_ip = urlparse(suggested_url).hostname
+        options = []
+        if suggested_ip:
+            options.append(f"Use SSH computer {suggested_ip} (currently unreachable)")
+        options.extend(["Enter another computer IP", "Scan again", "Set up AI later"])
+        decision = choose("No Ollama computers were found", options, 1)
+        if suggested_ip and decision == 1:
+            return selected_ollama(suggested_url, None)
+        offset = 1 if suggested_ip else 0
+        if decision == offset + 1:
+            return selected_ollama(prompt_ollama_computer(suggested_url))
+        if decision == offset + 2:
             continue
         return "fake", "qwen3:8b", "http://127.0.0.1:11434", False
 
