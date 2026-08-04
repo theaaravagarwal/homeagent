@@ -1,4 +1,4 @@
-from scripts.discover_home_network import avahi_records, discover
+from scripts.discover_home_network import avahi_records, discover, display_name
 from scripts.link_hue import validate_bridge_url
 
 
@@ -55,4 +55,23 @@ def test_discovery_queries_each_mdns_service_separately(monkeypatch) -> None:
     assert calls == [
         ["avahi-browse", "-rtkp", "_hap._tcp"],
         ["avahi-browse", "-rtkp", "_matter._tcp"],
+    ]
+
+
+def test_discovery_normalizes_labels_and_deduplicates_matter_advertisements() -> None:
+    records = "\n".join(
+        [
+            "=;wlan0;IPv4;Smart\\032Bridge\\0322;_hap._tcp;local;lutron.local;10.0.0.3;4548;"
+            '"md=Smart Bridge 2"',
+            "=;wlan0;IPv4;fabric-a;_matter._tcp;local;matter.local;10.0.0.23;5540;",
+            "=;wlan0;IPv4;fabric-b;_matter._tcp;local;matter.local;10.0.0.23;5540;",
+        ]
+    )
+
+    found = discover(records)
+
+    assert display_name("Primary\\032bedroom") == "Primary bedroom"
+    assert [(item.name, item.protocol) for item in found] == [
+        ("Smart Bridge 2", "Lutron/HomeKit bridge"),
+        ("fabric-a", "Matter accessory"),
     ]
