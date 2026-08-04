@@ -22,6 +22,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 KEY_PATTERN = re.compile(r"^[A-Za-z0-9]{8,128}$")
+AVAHI_ESCAPE = re.compile(r"\\([0-9]{3})")
 MAX_RESPONSE_BYTES = 64 * 1024
 
 
@@ -41,8 +42,10 @@ def discover_hue_bridge() -> str | None:
         fields = line.split(";")
         if len(fields) < 9 or fields[0] != "=":
             continue
-        instance, address = fields[3].lower(), fields[7]
-        if "philips hue" not in instance:
+        instance = AVAHI_ESCAPE.sub(lambda match: chr(int(match.group(1))), fields[3]).lower()
+        metadata = " ".join(fields[9:]).lower()
+        address = fields[7]
+        if "philips hue" not in instance and "md=bsb002" not in metadata:
             continue
         parsed = urlparse(f"http://{address}")
         if parsed.hostname:
