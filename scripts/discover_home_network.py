@@ -95,14 +95,17 @@ def discover(records: str) -> list[DiscoveredBridge]:
 
 
 def avahi_records() -> str:
+    records: list[str] = []
     try:
-        completed = subprocess.run(
-            ["avahi-browse", "-rtkp", "_hap._tcp", "_matter._tcp"],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=12,
-        )
+        for service in ("_hap._tcp", "_matter._tcp"):
+            completed = subprocess.run(
+                ["avahi-browse", "-rtkp", service],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=12,
+            )
+            records.append(completed.stdout)
     except FileNotFoundError as error:
         raise RuntimeError(
             "Install avahi-utils first: sudo apt-get install -y avahi-utils"
@@ -111,7 +114,7 @@ def avahi_records() -> str:
         raise RuntimeError(
             "Local mDNS discovery timed out; check Wi-Fi/VLAN multicast settings"
         ) from error
-    return completed.stdout
+    return "\n".join(records)
 
 
 def main() -> int:

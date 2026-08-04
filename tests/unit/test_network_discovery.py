@@ -1,4 +1,4 @@
-from scripts.discover_home_network import discover
+from scripts.discover_home_network import avahi_records, discover
 from scripts.link_hue import validate_bridge_url
 
 
@@ -36,3 +36,23 @@ def test_manual_hue_bridge_requires_a_private_numeric_origin() -> None:
     assert validate_bridge_url("http://hue.local") is None
     assert validate_bridge_url("https://10.0.0.2") is None
     assert validate_bridge_url("http://8.8.8.8") is None
+
+
+def test_discovery_queries_each_mdns_service_separately(monkeypatch) -> None:
+    calls: list[list[str]] = []
+
+    class Completed:
+        def __init__(self, stdout: str) -> None:
+            self.stdout = stdout
+
+    def fake_run(command: list[str], **_: object) -> Completed:
+        calls.append(command)
+        return Completed(command[-1])
+
+    monkeypatch.setattr("scripts.discover_home_network.subprocess.run", fake_run)
+
+    assert avahi_records() == "_hap._tcp\n_matter._tcp"
+    assert calls == [
+        ["avahi-browse", "-rtkp", "_hap._tcp"],
+        ["avahi-browse", "-rtkp", "_matter._tcp"],
+    ]
