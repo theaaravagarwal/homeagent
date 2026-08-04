@@ -63,8 +63,47 @@ run_hue_onboarding() {
   printf 'Hue connector is active. Open http://raspi.local:8787/docs and use the agent API.\n'
 }
 
+run_home_assistant_setup() {
+  if [[ "${EUID}" -ne 0 ]]; then
+    exec sudo -- "${REPO_DIR}/install.sh" setup-home-assistant
+  fi
+  if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
+    printf 'Docker is unavailable. Install Household Agent first with ./install.sh.\n' >&2
+    exit 1
+  fi
+  if docker container inspect homeassistant >/dev/null 2>&1; then
+    docker start homeassistant >/dev/null
+    printf 'Home Assistant was already installed and has been started.\n'
+  else
+    printf '%s\n' \
+      'Installing Home Assistant Container. This is a large first download and can take several minutes on a Pi 3.' \
+      'Household Agent will continue running separately on port 8787.'
+    docker run -d \
+      --name homeassistant \
+      --restart=unless-stopped \
+      --privileged \
+      --network=host \
+      -e TZ="${TZ:-America/Los_Angeles}" \
+      -v home-assistant-config:/config \
+      ghcr.io/home-assistant/home-assistant:stable
+  fi
+  printf '%s\n' \
+    'Home Assistant is starting at http://raspi.local:8123.' \
+    'On this Wi-Fi, http://10.0.0.75:8123 also works.' \
+    'Create its separate local administrator account in that page, then add Lutron Caséta.' \
+    'This does not modify Apple Home or Household Agent pairings.'
+}
+
 if [[ "${1:-}" == "connect-hue" ]]; then
   run_hue_onboarding "$@"
+  exit 0
+fi
+if [[ "${1:-}" == "setup-home-assistant" ]]; then
+  if [[ "${#original_args[@]}" -ne 1 ]]; then
+    printf 'setup-home-assistant does not accept additional options.\n' >&2
+    exit 2
+  fi
+  run_home_assistant_setup
   exit 0
 fi
 if [[ "${1:-}" == "discover-devices" ]]; then
@@ -77,12 +116,13 @@ fi
 
 usage() {
   printf '%s\n' \
-    'Usage: ./install.sh [--lan] [--non-interactive] | ./install.sh discover-devices | ./install.sh connect-hue' \
+    'Usage: ./install.sh [--lan] [--non-interactive] | ./install.sh discover-devices | ./install.sh connect-hue | ./install.sh setup-home-assistant' \
     '' \
     'With no options, guides you through a short interactive setup.' \
     '  --lan              Preselect trusted home-network access.' \
     '  --non-interactive  Use safe defaults/environment values without questions.' \
     '  connect-hue        Find a local Philips Hue Bridge and pair after its button is pressed.' \
+    '  setup-home-assistant Install the separate local Home Assistant Container for vendor integrations.' \
     '  discover-devices   Safely list local HomeKit, Matter, Hue, and Lutron advertisements.' \
     '  --help             Show this help.'
 }
