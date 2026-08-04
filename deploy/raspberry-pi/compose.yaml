@@ -1,7 +1,9 @@
 services:
   household-agent:
     build:
-      context: ../..
+      # The systemd service sets the Compose project directory to the repository root.
+      # Keep this relative to that project directory so Docker receives the tracked Dockerfile.
+      context: .
     image: household-agent:local
     restart: unless-stopped
     ports:
