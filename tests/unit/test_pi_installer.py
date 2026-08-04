@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import json
 import subprocess
+import sys
 from pathlib import Path
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 INSTALLER = REPOSITORY / "scripts" / "install_pi.sh"
 BOOTSTRAP = REPOSITORY / "install.sh"
+WIZARD = REPOSITORY / "scripts" / "installer_wizard.py"
 
 
 def test_pi_installer_has_valid_shell_syntax_and_safe_defaults() -> None:
@@ -36,6 +39,48 @@ def test_one_command_bootstrap_is_reviewable_and_root_setup_is_race_safe() -> No
     assert "curl |" not in content
     assert "rm -rf" not in content
     assert "--preserve-env=HOMEAGENT_HOUSEHOLD_NAME" in content
+    assert "installer_wizard.py" in content
+    assert "--non-interactive" in content
+    assert "HOMEAGENT_INSTALL_MODEL_PROVIDER" in content
+
+
+def test_guided_installer_writes_selected_safe_settings(tmp_path: Path) -> None:
+    output = tmp_path / "choices.json"
+    completed = subprocess.run(  # noqa: S603
+        [sys.executable, str(WIZARD), "--output", str(output)],
+        input="\n2\n\nAarav\n\n",
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    choices = json.loads(output.read_text(encoding="utf-8"))
+
+    assert "Household Agent setup" in completed.stdout
+    assert choices == {
+        "lan_enabled": True,
+        "model_provider": "fake",
+        "model_name": "qwen3:8b",
+        "ollama_url": "http://127.0.0.1:11434",
+        "allow_lan_models": False,
+        "household_name": "My Household",
+        "root_name": "Aarav",
+    }
+    assert output.stat().st_mode & 0o777 == 0o600
+
+
+def test_guided_installer_can_preselect_lan_without_access_question(tmp_path: Path) -> None:
+    output = tmp_path / "choices.json"
+    completed = subprocess.run(  # noqa: S603
+        [sys.executable, str(WIZARD), "--output", str(output), "--lan"],
+        input="2\n\n\n\n",
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    choices = json.loads(output.read_text(encoding="utf-8"))
+
+    assert choices["lan_enabled"] is True
+    assert "How should devices" not in completed.stdout
 
 
 def test_pi_installer_check_is_non_mutating_and_runs_on_development_host() -> None:

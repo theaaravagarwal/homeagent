@@ -132,7 +132,10 @@ Raspberry Pi OS Lite bootstrap. From a fresh 64-bit Pi checkout:
 ./install.sh
 ```
 
-The script shows its preflight, installs Docker from Docker's signed Raspberry Pi OS apt
+The script presents a short numbered wizard for home-network access, remote Ollama or later AI
+setup, installed Ollama model selection when reachable, and household/owner names. It shows a
+summary before changing the system; flags remain available only for repeatable automation. The
+script then shows its preflight, installs Docker from Docker's signed Raspberry Pi OS apt
 repository when needed, builds the ARM64 backend, creates the unique household root once, and
 starts a systemd-managed service. It is loopback-only unless `--lan` is explicitly selected and
 preserves its named data volume during service removal. A 64-bit Pi 3 with 1 GB RAM and 8 GB free
